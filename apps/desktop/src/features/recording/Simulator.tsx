@@ -1,3 +1,4 @@
+import {Metrics} from "./Metrics";
 import {CallPrompt} from "./CallPrompt";
 import {Screens} from "./Screens";
 import {Retention} from "./Retention";
@@ -38,6 +39,9 @@ export function Simulator() {
   const [system,setSystem] = useState(false);
   type Meter=[number,boolean,string|null];
   const [levels,setLevels] = useState<Meter[]>([]);
+  const [metrics,setMetrics]=useState(false);
+  const [zone,setZone]=useState(localStorage.getItem("zone")||"");
+  const zones=Intl.supportedValuesOf("timeZone");
   const [checks,setChecks]=useState<{platform:string;queue:number;worker?:string;ffmpeg:boolean;voices:boolean|null}>();
   function check(){void invoke<NonNullable<typeof checks>>("diagnostics").then(setChecks).catch(e=>setWarning(String(e)))}
   const [rows, setRows] = useState<Session[]>([]);
@@ -80,7 +84,7 @@ export function Simulator() {
   async function importFiles(){
     setBusy(true);
     try{
-      const failed=await invoke<string[]>("import_files");
+      const failed=await invoke<string[]>("import_files",{zone});
       setFailures(failed);
       await run("list");
     }catch(e){setFailures([String(e)])}
@@ -138,8 +142,13 @@ export function Simulator() {
         <option value="en">English</option><option value="pt-BR">Português</option>
       </select>
     </header>
-    <details onToggle={e=>{if(e.currentTarget.open)check()}}>
+    <details onToggle={e=>{setMetrics(e.currentTarget.open);if(e.currentTarget.open)check()}}>
       <summary>{pt?"Diagnóstico local":"Local diagnostics"}</summary>
+      {metrics&&<Metrics pt={pt}/>}
+      <label>{pt?"Fuso de exibição e importação":"Display and import time zone"} <select value={zone} onChange={e=>{setZone(e.target.value);localStorage.setItem("zone",e.target.value)}}>
+       <option value="">{pt?"Sistema":"System"}</option><option value="UTC">UTC</option>
+       {zones.map(z=><option key={z} value={z}>{z}</option>)}
+      </select></label>
       {checks&&<p>{checks.platform} · FFmpeg {checks.ffmpeg?"✓":"×"} · Whisper {checks.worker||"✓"} · ECAPA + ResNet {checks.voices===null?"—":checks.voices?"✓":"×"} · {pt?"Fila":"Queue"} {checks.queue}</p>}
     </details>
     <CallPrompt pt={pt} ready={!busy&&real} recording={!!active} act={()=>void run(active?"stop":"start")}/>
@@ -196,7 +205,7 @@ export function Simulator() {
     </div>
     {!busy && !past.length && <p>{t.empty}</p>}
     {past.map(row => <div key={row.id}><article>
-      <time>{row.starred && "★ "}{row.title && row.title+" · "}{new Date(row.started_ms).toLocaleString(lang)}</time>
+      <time>{row.starred && "★ "}{row.title && row.title+" · "}{new Date(row.started_ms).toLocaleString(lang,{timeZone:zone||undefined})}</time>
       <span>{row.status === "interrupted" ? "—" : duration(row.duration_ms)}</span>
       <b>{t[row.status]}</b>
     </article><Tracks row={{...row,transcript:showNames(row.transcript,profiles)}} pt={pt} locked={!!job} remove={()=>setRows(prev=>prev.filter(r=>r.id!==row.id))} update={patch=>setRows(current=>current.map(item=>item.id===row.id?{...item,...patch}:item))}/></div>)}

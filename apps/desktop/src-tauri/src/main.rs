@@ -171,6 +171,7 @@ fn main() {
             levels,
             mute,
             diagnostics,
+            resources,
             tracks,
             edit,
             transcribe,
@@ -482,4 +483,42 @@ fn diagnostics(app: State<App>) -> serde_json::Value {
             })
         });
     serde_json::json!({"platform":std::env::consts::OS,"queue":pending,"worker":runtime().err(),"ffmpeg":ffmpeg,"voices":voices})
+}
+
+#[tauri::command]
+async fn resources() -> Result<(f32, u64, usize), String> {
+    tauri::async_runtime::spawn_blocking(|| {
+        use std::sync::OnceLock;
+        use sysinfo::{ProcessesToUpdate, System};
+        static STATS: OnceLock<Mutex<System>> = OnceLock::new();
+        let mut system = STATS
+            .get_or_init(|| Mutex::new(System::new()))
+            .lock()
+            .map_err(|_| "Metrics unavailable".to_string())?;
+        system.refresh_processes(ProcessesToUpdate::All, true);
+        let root = sysinfo::get_current_pid().map_err(|e| e.to_string())?;
+        let mut ids = std::collections::HashSet::from([root]);
+        loop {
+            let before = ids.len();
+            for (pid, process) in system.processes() {
+                if process.parent().is_some_and(|parent| ids.contains(&parent)) {
+                    ids.insert(*pid);
+                }
+            }
+            if ids.len() == before {
+                break;
+            }
+        }
+        let mut cpu = 0.;
+        let mut memory = 0;
+        for pid in &ids {
+            if let Some(process) = system.process(*pid) {
+                cpu += process.cpu_usage();
+                memory += process.memory();
+            }
+        }
+        Ok((cpu, memory, ids.len()))
+    })
+    .await
+    .map_err(|e| e.to_string())?
 }

@@ -12,3 +12,13 @@ uv run --locked python -m unittest discover -s tests/contract
 ~~~
 
 For protocol changes, add both valid and invalid fixtures and test them in Rust and Python. Include both English and Brazilian Portuguese strings for UI changes.
+
+### Evaluate an assistant change
+
+Use a local Ollama model that supports text generation. The synthetic example contains a decision, a task and a question. Replace MODEL with the installed name.
+
+~~~sh
+uv run --locked python -m workers.assistant.replay tests/fixtures/meeting.txt --model MODEL --labels tests/fixtures/labels.json --speed 0
+~~~
+
+The replay groups timestamped lines into minute windows. Speed zero skips delays. Each expected item may match once, with the same type, within a minute, and either shared vocabulary or a gap of at most ten seconds. Report precision, recall, model name and language together. Never publish real transcripts.

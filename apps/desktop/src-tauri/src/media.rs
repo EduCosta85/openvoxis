@@ -88,7 +88,7 @@ fn convert(input: &Path, out: &Path) -> Result<i64, String> {
     Ok(frames as i64 / 48)
 }
 
-fn prepare(source: &Path, dir: &Path, id: String) -> Result<Session, String> {
+fn prepare(source: &Path, dir: &Path, id: String, zone: &str) -> Result<Session, String> {
     let name = source
         .file_name()
         .and_then(|s| s.to_str())
@@ -124,6 +124,14 @@ fn prepare(source: &Path, dir: &Path, id: String) -> Result<Session, String> {
     let started = meta["started_at"]
         .as_i64()
         .and_then(|n| n.checked_mul(1000))
+        .or_else(|| from_filename(name, zone))
+        .or_else(|| {
+            if old.is_none() {
+                from_container(source)
+            } else {
+                None
+            }
+        })
         .unwrap_or(
             source
                 .metadata()
@@ -154,7 +162,7 @@ fn prepare(source: &Path, dir: &Path, id: String) -> Result<Session, String> {
 }
 
 #[tauri::command]
-pub async fn import_files(app: tauri::AppHandle) -> Result<Vec<String>, String> {
+pub async fn import_files(app: tauri::AppHandle, zone: String) -> Result<Vec<String>, String> {
     let files = rfd::AsyncFileDialog::new()
         .add_filter(
             "Media / Recorder",
@@ -173,7 +181,7 @@ pub async fn import_files(app: tauri::AppHandle) -> Result<Vec<String>, String> 
             let id = Uuid::new_v4().to_string();
             let dir = data.3.join(&id);
             fs::create_dir_all(&dir).map_err(err)?;
-            let result = prepare(file.path(), &dir, id).and_then(|row| {
+            let result = prepare(file.path(), &dir, id, &zone).and_then(|row| {
                 let mut db = data.0.lock().map_err(err)?;
                 db.import(&row).map_err(err)?;
                 Ok(())
@@ -236,7 +244,7 @@ fn imports_legacy_without_touching_originals() {
         r#"{"title":"Demo","tags":["one"],"starred":true}"#,
     )
     .unwrap();
-    let row = prepare(&p, &dir, "id".into()).unwrap();
+    let row = prepare(&p, &dir, "id".into(), "UTC").unwrap();
     assert_eq!(row.transcript, "[01:02] A: Hello");
     assert!(row.starred);
     assert_eq!(fs::read_to_string(&p).unwrap(), body);
@@ -284,4 +292,66 @@ pub fn retention(
         deleted = true;
     }
     Ok(serde_json::json!({"expiry":expiry,"due":due,"eligible":eligible,"deleted":deleted}))
+}
+
+fn from_filename(name: &str, zone: &str) -> Option<i64> {
+    let pattern=regex::Regex::new(r"(20[0-9]{2})-?([0-9]{2})-?([0-9]{2})(?:_| at |T)([0-9]{2})[.:-]?([0-9]{2})[.:-]?([0-9]{2})").ok()?;
+    let c = pattern.captures(name)?;
+    let dt = jiff::civil::DateTime::new(
+        c[1].parse().ok()?,
+        c[2].parse().ok()?,
+        c[3].parse().ok()?,
+        c[4].parse().ok()?,
+        c[5].parse().ok()?,
+        c[6].parse().ok()?,
+        0,
+    )
+    .ok()?;
+    let time = if zone.is_empty() {
+        dt.to_zoned(jiff::tz::TimeZone::system()).ok()?
+    } else {
+        dt.in_tz(zone).ok()?
+    };
+    Some(time.timestamp().as_millisecond())
+}
+
+fn from_container(path: &Path) -> Option<i64> {
+    let exe = std::env::var_os("OPENVOXIS_FFPROBE").unwrap_or_else(|| "ffprobe".into());
+    let output = Command::new(exe)
+        .args([
+            "-v",
+            "error",
+            "-protocol_whitelist",
+            "file",
+            "-show_entries",
+            "format_tags=creation_time",
+            "-of",
+            "default=nw=1:nk=1",
+        ])
+        .arg(path)
+        .output()
+        .ok()?;
+    if !output.status.success() {
+        return None;
+    }
+    let date = String::from_utf8(output.stdout)
+        .ok()?
+        .trim()
+        .parse::<jiff::Timestamp>()
+        .ok()?;
+    (date.as_second() >= 946684800).then_some(date.as_millisecond())
+}
+
+#[test]
+fn date_formats_use_user_zone() {
+    let first = from_filename("Meeting-20261006_090250-abc.mp4", "America/Sao_Paulo").unwrap();
+    assert_eq!(
+        from_filename("2026-10-06 at 12.02.50.mov", "UTC"),
+        Some(first)
+    );
+    assert_eq!(
+        from_filename("2026-10-06_09-02-50", "America/Sao_Paulo"),
+        Some(first)
+    );
+    assert_eq!(from_filename("2026-14-50_10-01-00", "UTC"), None);
 }
