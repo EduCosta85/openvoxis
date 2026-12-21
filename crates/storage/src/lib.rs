@@ -12,10 +12,18 @@ impl Store {
  id TEXT PRIMARY KEY, started INTEGER NOT NULL, duration INTEGER NOT NULL DEFAULT 0,
  state TEXT NOT NULL CHECK(state IN ('running','completed','interrupted')));
  CREATE UNIQUE INDEX IF NOT EXISTS active ON demos(state) WHERE state='running';
+ CREATE TABLE IF NOT EXISTS extras(
+ id TEXT REFERENCES demos(id) ON DELETE CASCADE,key TEXT,value TEXT,PRIMARY KEY(id,key));
+ CREATE TABLE IF NOT EXISTS queue(
+ id TEXT PRIMARY KEY REFERENCES demos(id) ON DELETE CASCADE,tries INTEGER NOT NULL DEFAULT 0);
  CREATE TABLE IF NOT EXISTS details(
  id TEXT PRIMARY KEY REFERENCES demos(id) ON DELETE CASCADE,
  title TEXT DEFAULT '', notes TEXT DEFAULT '', tags TEXT DEFAULT '',
  starred INTEGER DEFAULT 0, transcript TEXT DEFAULT '');
+ CREATE TRIGGER IF NOT EXISTS dequeue_update AFTER UPDATE OF transcript ON details
+ WHEN length(trim(new.transcript))>0 BEGIN DELETE FROM queue WHERE id=new.id; END;
+ CREATE TRIGGER IF NOT EXISTS dequeue_insert AFTER INSERT ON details
+ WHEN length(trim(new.transcript))>0 BEGIN DELETE FROM queue WHERE id=new.id; END;
  UPDATE demos SET state='interrupted' WHERE state='running';
  COMMIT;",
         )?;
@@ -133,4 +141,92 @@ fn edits_and_failed_reprocessing_preserve_content() {
     assert_eq!(row.transcript, "First draft");
     assert_eq!(row.notes, "Review");
     assert!(row.starred);
+}
+
+impl Store {
+    pub fn import(&mut self, row: &Session) -> Result<()> {
+        let tx = self.0.transaction()?;
+        tx.execute(
+            "INSERT INTO demos(id,started,duration,state) VALUES(?1,?2,?3,'completed')",
+            params![row.id, row.started_ms, row.duration_ms],
+        )?;
+        tx.execute(
+            "INSERT INTO details(id,title,notes,tags,starred,transcript) VALUES(?1,?2,?3,?4,?5,?6)",
+            params![
+                row.id,
+                row.title,
+                row.notes,
+                row.tags,
+                row.starred,
+                row.transcript
+            ],
+        )?;
+        if row.transcript.trim().is_empty() {
+            tx.execute("INSERT INTO queue(id) VALUES(?1)", [&row.id])?;
+        }
+        tx.commit()
+    }
+    pub fn delete(&self, id: &str) -> Result<()> {
+        if self
+            .0
+            .execute("DELETE FROM demos WHERE id=?1 AND state!='running'", [id])?
+            != 1
+        {
+            return Err(rusqlite::Error::QueryReturnedNoRows);
+        }
+        Ok(())
+    }
+    pub fn completed(&self, id: &str) -> Result<bool> {
+        self.0.query_row(
+            "SELECT state!='running' FROM demos WHERE id=?1",
+            [id],
+            |r| r.get(0),
+        )
+    }
+    pub fn pending(&self) -> Result<Vec<String>> {
+        let mut q = self
+            .0
+            .prepare("SELECT id FROM queue WHERE tries<3 ORDER BY rowid")?;
+        let rows = q.query_map([], |r| r.get(0))?;
+        rows.collect()
+    }
+    pub fn enqueue(&self, id: &str) -> Result<()> {
+        self.0
+            .execute("INSERT OR IGNORE INTO queue(id) VALUES(?1)", [id])?;
+        Ok(())
+    }
+    pub fn attempt(&self, id: &str) -> Result<()> {
+        self.0
+            .execute("UPDATE queue SET tries=tries+1 WHERE id=?1", [id])?;
+        Ok(())
+    }
+    pub fn put(&self, id: &str, key: &str, value: &str) -> Result<()> {
+        self.0.execute("INSERT INTO extras(id,key,value) VALUES(?1,?2,?3) ON CONFLICT(id,key) DO UPDATE SET value=excluded.value",params![id,key,value])?;
+        Ok(())
+    }
+    pub fn get(&self, id: &str, key: &str) -> Result<String> {
+        self.0.query_row(
+            "SELECT coalesce((SELECT value FROM extras WHERE id=?1 AND key=?2),'')",
+            params![id, key],
+            |r| r.get(0),
+        )
+    }
+}
+
+#[test]
+fn queue_attempts_and_cascade() {
+    let db = Store::open(Path::new(":memory:")).unwrap();
+    db.start(0).unwrap();
+    let id = &db.list(0).unwrap()[0].id;
+    assert!(db.delete(id).is_err());
+    db.enqueue(id).unwrap();
+    db.put(id, "chat", "hello").unwrap();
+    for _ in 0..3 {
+        assert_eq!(db.pending().unwrap().len(), 1);
+        db.attempt(id).unwrap();
+    }
+    assert!(db.pending().unwrap().is_empty());
+    db.stop(id, 1).unwrap();
+    db.delete(id).unwrap();
+    assert_eq!(db.get(id, "chat").unwrap(), "");
 }

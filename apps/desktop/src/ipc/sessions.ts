@@ -12,6 +12,6 @@ export type Session = {
   started_ms: number;
 };
 
-export function sessions(action: "list" | "start" | "stop", id?: string, mic = false, system = false) {
-  return invoke<Session[]>("sessions", {action, id, mic, system});
+export function sessions(action: "list" | "start" | "stop", id?: string, mic = false, system = false, live = false, language = "", input = "") {
+  return invoke<Session[]>("sessions", {action, id, mic, system, live, language, input});
 }

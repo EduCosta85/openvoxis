@@ -33,3 +33,13 @@ details button {margin:4px 8px 8px 0}
 details,time,pre {overflow-wrap:anywhere}
 .utterance {display:block;width:100%;text-align:left;background:#e3ece7;font-weight:400;line-height:1.5}
 .transport {margin-bottom:12px}
+.library-head {display:flex;align-items:center;justify-content:space-between;margin:22px 0}
+.library-head h2 {margin:0}
+.filters button,.library-head button {padding:9px 12px;font-size:14px}
+button.danger {background:#9d2934;color:white}
+aside {margin:12px 0;padding:12px;background:#ffead7;overflow-wrap:anywhere}
+fieldset.fields {display:grid;min-width:0}
+.assistant {padding:16px 0}
+.assistant small {color:#326555}
+.assistant summary {font-weight:650}
+.live {max-height:280px;overflow:auto;background:white;padding:16px}

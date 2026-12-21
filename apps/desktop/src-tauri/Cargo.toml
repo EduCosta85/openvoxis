@@ -13,3 +13,7 @@ tauri = { version = "2", features = ["protocol-asset"] }
 meeting-core.workspace = true
 storage = { path = "../../../crates/storage" }
 platform = { path = "../../../crates/platform" }
+serde_json.workspace = true
+rfd = "0.17"
+uuid = { version = "1", features = ["v4"] }
+hound = "3.5"

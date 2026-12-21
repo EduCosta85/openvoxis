@@ -1,12 +1,13 @@
 """Offline, explicitly selected faster-whisper model. No automatic downloads."""
 from pathlib import Path
 import sys
+import os
 
 
 def transcript(model, paths):
     lines = []
     for path in paths:
-        segments, _ = model.transcribe(str(path), vad_filter=True, condition_on_previous_text=False)
+        segments, _ = model.transcribe(str(path), language=os.getenv("OPENVOXIS_LANGUAGE") or None, vad_filter=True, condition_on_previous_text=False)
         for segment in segments:
             if segment.text.strip():
                 lines.append((segment.start, path.stem, segment.text.strip()))

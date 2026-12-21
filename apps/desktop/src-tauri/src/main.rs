@@ -1,4 +1,6 @@
 #![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
+mod live;
+mod media;
 use meeting_core::{Clock, Session};
 use platform::capture::Capture;
 use platform::DemoClock;
@@ -12,6 +14,7 @@ struct App(
     DemoClock,
     Mutex<Option<(String, Capture)>>,
     PathBuf,
+    Mutex<live::Live>,
 );
 
 #[tauri::command]
@@ -21,6 +24,9 @@ fn sessions(
     id: Option<String>,
     mic: Option<bool>,
     system: Option<bool>,
+    live: Option<bool>,
+    language: Option<String>,
+    input: Option<String>,
 ) -> Result<Vec<Session>, String> {
     let db = app.0.lock().map_err(|_| "Storage unavailable")?;
     let now = app.1.now_ms();
@@ -34,8 +40,20 @@ fn sessions(
                     &app.3.join(&session.id),
                     mic == Some(true),
                     system == Some(true),
+                    input.as_deref(),
                 ) {
-                    Ok(capture) => *active = Some((session.id, capture)),
+                    Ok(capture) => {
+                        db.enqueue(&session.id).map_err(|e| e.to_string())?;
+                        let lang = language.unwrap_or_default();
+                        db.put(&session.id, "language", &lang)
+                            .map_err(|e| e.to_string())?;
+                        if live == Some(true) {
+                            if let Ok(mut worker) = app.4.lock() {
+                                worker.start(&app.3.join(&session.id), &lang)
+                            }
+                        }
+                        *active = Some((session.id, capture));
+                    }
                     Err(e) => {
                         db.interrupt(&session.id).map_err(|e| e.to_string())?;
                         return Err(e);
@@ -47,6 +65,9 @@ fn sessions(
             let key = id.as_deref().ok_or("Missing session")?;
             if active.as_ref().is_some_and(|(current, _)| current == key) {
                 if let Some((_, mut capture)) = active.take() {
+                    if let Ok(mut worker) = app.4.lock() {
+                        worker.stop()
+                    }
                     if let Err(e) = capture.close() {
                         db.interrupt(key).map_err(|e| e.to_string())?;
                         return Err(e);
@@ -69,6 +90,9 @@ fn levels(app: State<App>) -> Result<Vec<u32>, String> {
             Ok(values) => return Ok(values),
             Err(e) => {
                 let (key, mut capture) = active.take().unwrap();
+                if let Ok(mut worker) = app.4.lock() {
+                    worker.stop()
+                }
                 drop(active);
                 let _ = capture.close();
                 app.0
@@ -111,17 +135,32 @@ fn main() {
                 DemoClock::default(),
                 Mutex::new(None),
                 dir.join("meetings"),
+                Mutex::default(),
             ));
             Ok(())
         })
         .invoke_handler(tauri::generate_handler![
-            sessions, levels, tracks, edit, transcribe
+            sessions,
+            levels,
+            tracks,
+            edit,
+            transcribe,
+            assistant,
+            inputs,
+            live::live_text,
+            media::import_files,
+            media::remove_content,
+            pending,
+            extra
         ])
         .build(tauri::generate_context!())
         .expect("OpenVoxis startup failed")
         .run(|handle, event| {
             if let tauri::RunEvent::Exit = event {
                 let app = handle.state::<App>();
+                if let Ok(mut worker) = app.4.lock() {
+                    worker.stop()
+                }
                 let _ = app.2.lock().map(|mut guard| guard.take());
             }
         });
@@ -149,17 +188,22 @@ async fn transcribe(app: State<'_, App>, id: String) -> Result<String, String> {
     if paths.is_empty() {
         return Err("No audio".into());
     }
-    let python = std::env::var_os("OPENVOXIS_PYTHON")
-        .map(PathBuf::from)
-        .filter(|p| p.is_absolute() && p.is_file())
-        .ok_or("Set OPENVOXIS_PYTHON to an absolute Python executable with faster-whisper")?;
-    let model = std::env::var_os("OPENVOXIS_MODEL")
-        .map(PathBuf::from)
-        .filter(|p| p.is_absolute() && p.join("model.bin").is_file())
-        .ok_or("Set OPENVOXIS_MODEL to a local faster-whisper model directory")?;
+    let (python, model) = runtime()?;
+    let language = app
+        .0
+        .lock()
+        .map_err(|_| "Storage unavailable")?
+        .get(&id, "language")
+        .map_err(|e| e.to_string())?;
+    app.0
+        .lock()
+        .map_err(|_| "Storage unavailable")?
+        .attempt(&id)
+        .map_err(|e| e.to_string())?;
     let text = tauri::async_runtime::spawn_blocking(move || {
         let output = std::process::Command::new(python)
             .env("HF_HUB_OFFLINE", "1")
+            .env("OPENVOXIS_LANGUAGE", language)
             .args([
                 "-I",
                 "-c",
@@ -186,4 +230,86 @@ async fn transcribe(app: State<'_, App>, id: String) -> Result<String, String> {
         .publish(&id, &text)
         .map_err(|e| e.to_string())?;
     Ok(text)
+}
+
+#[tauri::command]
+fn pending(app: State<App>) -> Result<Vec<String>, String> {
+    let db = app.0.lock().map_err(|_| "Storage unavailable")?;
+    Ok(db
+        .pending()
+        .map_err(|e| e.to_string())?
+        .into_iter()
+        .filter(|id| db.completed(id).unwrap_or(false))
+        .collect())
+}
+
+#[tauri::command]
+fn extra(
+    app: State<App>,
+    id: String,
+    key: String,
+    value: Option<String>,
+) -> Result<String, String> {
+    let db = app.0.lock().map_err(|_| "Storage unavailable")?;
+    if let Some(v) = value {
+        db.put(&id, &key, &v).map_err(|e| e.to_string())?
+    }
+    db.get(&id, &key).map_err(|e| e.to_string())
+}
+
+fn runtime() -> Result<(PathBuf, PathBuf), String> {
+    let python = std::env::var_os("OPENVOXIS_PYTHON")
+        .map(PathBuf::from)
+        .filter(|p| p.is_absolute() && p.is_file())
+        .ok_or("Set OPENVOXIS_PYTHON to an absolute Python executable with faster-whisper")?;
+    let model = std::env::var_os("OPENVOXIS_MODEL")
+        .map(PathBuf::from)
+        .filter(|p| p.is_absolute() && p.join("model.bin").is_file())
+        .ok_or("Set OPENVOXIS_MODEL to a local faster-whisper model directory")?;
+    Ok((python, model))
+}
+
+#[tauri::command]
+async fn assistant(request: serde_json::Value) -> Result<serde_json::Value, String> {
+    use std::io::Write;
+    use std::process::{Command, Stdio};
+    let python = std::env::var_os("OPENVOXIS_PYTHON")
+        .map(PathBuf::from)
+        .filter(|p| p.is_absolute() && p.is_file())
+        .ok_or("Set OPENVOXIS_PYTHON")?;
+    tauri::async_runtime::spawn_blocking(move || {
+        let mut child = Command::new(python)
+            .args([
+                "-I",
+                "-c",
+                include_str!("../../../../workers/assistant/local.py"),
+            ])
+            .stdin(Stdio::piped())
+            .stdout(Stdio::piped())
+            .stderr(Stdio::piped())
+            .spawn()
+            .map_err(|e| e.to_string())?;
+        child
+            .stdin
+            .take()
+            .unwrap()
+            .write_all(request.to_string().as_bytes())
+            .map_err(|e| e.to_string())?;
+        let output = child.wait_with_output().map_err(|e| e.to_string())?;
+        if !output.status.success() {
+            return Err(String::from_utf8_lossy(&output.stderr)
+                .lines()
+                .last()
+                .unwrap_or("Assistant failed")
+                .to_string());
+        }
+        serde_json::from_slice(&output.stdout).map_err(|e| e.to_string())
+    })
+    .await
+    .map_err(|e| e.to_string())?
+}
+
+#[tauri::command]
+fn inputs() -> Result<Vec<(String, String)>, String> {
+    platform::capture::inputs()
 }

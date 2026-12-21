@@ -1,3 +1,4 @@
+import {Assistant} from "./Assistant";
 import {invoke,convertFileSrc} from "@tauri-apps/api/core";
 import {useEffect, useState, useRef} from "react";
 import {sessions, type Session} from "../../ipc/sessions";
@@ -15,7 +16,21 @@ export function Simulator() {
   );
   const t = messages[lang];
   const pt = lang === "pt-BR";
+  const [live,setLive]=useState(true);
+  const [language,setLanguage]=useState("");
+  const [text,setText]=useState("");
+  const [warning,setWarning]=useState("");
   const [mic,setMic] = useState(false);
+  const [input,setInput]=useState(localStorage.getItem("microphone")||"");
+  const [devices,setDevices]=useState<[string,string][]>([]);
+  function refreshInputs(){void invoke<[string,string][]>("inputs").then(setDevices).catch(e=>setWarning(String(e)))}
+  useEffect(()=>{
+    if(!mic)return;
+    refreshInputs();
+    window.addEventListener("focus",refreshInputs);
+    return ()=>window.removeEventListener("focus",refreshInputs);
+  },[mic]);
+
   const [system,setSystem] = useState(false);
   const [levels,setLevels] = useState<number[]>([]);
   const [rows, setRows] = useState<Session[]>([]);
@@ -25,13 +40,50 @@ export function Simulator() {
   const active = rows.find(row => row.status === "running");
   const [query,setQuery]=useState("");
   const [stars,setStars]=useState(false);
-  const past = rows.filter(row => row !== active && (!stars || row.starred) &&
+  const [notesOnly,setNotesOnly]=useState(false);
+  const [tag,setTag]=useState("");
+  const [job,setJob]=useState("");
+  const [failures,setFailures]=useState<string[]>([]);
+  const processing=useRef(false);
+  const tags=Array.from(new Set(rows.flatMap(row=>row.tags.split(",").map(x=>x.trim()).filter(Boolean)))).sort();
+  const past = rows.filter(row => row !== active && (!notesOnly||row.notes.trim()) && (!tag||row.tags.split(',').map(x=>x.trim()).includes(tag)) && (!stars || row.starred) &&
     [row.title,row.notes,row.tags,row.transcript].join(" ").toLowerCase().includes(query.trim().toLowerCase()));
+
+  async function processQueue(){
+    if(processing.current)return;
+    processing.current=true;
+    try{
+      const ids=await invoke<string[]>("pending");
+      for(const [i,id] of ids.entries()){
+        setJob((pt?"Transcrevendo ":"Transcribing ")+(i+1)+"/"+ids.length);
+        try{
+          const transcript=await invoke<string>("transcribe",{id});
+          setRows(prev=>prev.map(row=>row.id===id?{...row,transcript}:row));
+        }catch(e){
+          setFailures(prev=>[...prev,id.slice(0,8)+" · "+String(e)]);
+          if(String(e).includes("OPENVOXIS_"))break;
+        }
+      }
+    }catch(e){setFailures(prev=>[...prev,String(e)])}
+    finally{processing.current=false;setJob("")}
+  }
+
+  async function importFiles(){
+    setBusy(true);
+    try{
+      const failed=await invoke<string[]>("import_files");
+      setFailures(failed);
+      await run("list");
+    }catch(e){setFailures([String(e)])}
+    finally{setBusy(false)}
+  }
 
   async function run(action: "start" | "stop" | "list") {
     setBusy(true);
     try {
-      setRows(await sessions(action, active?.id, mic, system));
+      const data=await sessions(action, active?.id, mic, system, live, language, devices.some(([id])=>id===input)?input:"");
+      setRows(data);
+      if(!data.some(r=>r.status==="running"))void processQueue();
       setTick(0);
       setError("");
     } catch (e) {
@@ -45,6 +97,8 @@ export function Simulator() {
   useEffect(() => { document.documentElement.lang = lang; }, [lang]);
   useEffect(() => {
     if (!active) return;
+    setWarning("");setText("");
+    const livePoll=setInterval(()=>invoke<string>("live_text").then(setText).catch(e=>setWarning(String(e))),1500);
     const start = performance.now();
     const timer = setInterval(() => setTick(performance.now() - start), 200);
     let canceled = false;
@@ -58,7 +112,7 @@ export function Simulator() {
           }
         });
     }, 300);
-    return () => { canceled = true; clearInterval(timer); clearInterval(poll); setLevels([]); };
+    return () => { canceled = true; clearInterval(livePoll); clearInterval(timer); clearInterval(poll); setLevels([]); };
   }, [active]);
 
   useEffect(() => {
@@ -81,6 +135,15 @@ export function Simulator() {
       <fieldset disabled={busy || !!active}>
         <label><input type="checkbox" checked={mic} onChange={e=>setMic(e.target.checked)}/>{pt?"Microfone":"Microphone"}</label>
         <label><input type="checkbox" checked={system} onChange={e=>setSystem(e.target.checked)}/>{pt?"Áudio do sistema":"System audio"}</label>
+        {mic&&<select value={input} onFocus={refreshInputs} onChange={e=>{setInput(e.target.value);localStorage.setItem("microphone",e.target.value)}}>
+          <option value="">{pt?"Padrão do sistema":"System default"}</option>
+          {devices.map(([id,name])=><option key={id} value={id}>{name}</option>)}
+          {input&&!devices.some(([id])=>id===input)&&<option value={input}>{pt?"Ausente · usando padrão":"Missing · using default"}</option>}
+        </select>}
+        {real&&<><label><input type="checkbox" checked={live} onChange={e=>setLive(e.target.checked)}/>{pt?"Texto ao vivo":"Live text"}</label>
+        <select aria-label={pt?"Idioma da fala":"Speech language"} value={language} onChange={e=>setLanguage(e.target.value)}>
+          <option value="">{pt?"Automático":"Auto"}</option><option value="pt">Português</option><option value="en">English</option>
+        </select></>}
       </fieldset>
       <p>{real ? pt ? "As trilhas ficam neste computador até remoção manual." : "Tracks stay on this computer until manually removed." : t.detail}</p>
       {levels.map((v,i)=><meter key={i} aria-label={mic && i===0?"Mic":"System"} value={v} max={100}/>)}
@@ -90,21 +153,33 @@ export function Simulator() {
         {error ? t.retry : real ? active ? (pt?"Parar gravação":"Stop recording") : (pt?"Gravar":"Record") : active ? t.stop : t.start}
       </button>
     </section>
-    <h2>{t.history}</h2>
+    {active&&real&&<div key={active.id}>
+      {warning&&<aside>{warning}</aside>}
+      {text&&<pre className="live">{text}</pre>}
+      <Assistant id={active.id} pt={pt} transcript={text} notes={active.notes}/>
+    </div>}
+    <div className="library-head"><h2>{t.history}</h2>
+      <button disabled={busy||!!active||!!job} onClick={importFiles}>{pt?"Importar arquivos":"Import files"}</button>
+    </div>
+    <p role="status">{job}</p>
+    {!!failures.length&&<aside role="alert">{failures.map((f,i)=><p key={i}>{f}</p>)}<button onClick={()=>setFailures([])}>OK</button></aside>}
     <div className="filters">
       <input type="search" placeholder={pt?"Buscar nas reuniões":"Search meetings"} value={query} onChange={e=>setQuery(e.target.value)}/>
       <label><input type="checkbox" checked={stars} onChange={e=>setStars(e.target.checked)}/>{pt?"Favoritas":"Favorites"}</label>
+      <label><input type="checkbox" checked={notesOnly} onChange={e=>setNotesOnly(e.target.checked)}/>{pt?"Com notas":"Has notes"}</label>
+      <select value={tag} onChange={e=>setTag(e.target.value)}><option value="">{pt?"Todas as tags":"All tags"}</option>{tags.map(v=><option key={v}>{v}</option>)}</select>
+      <button onClick={()=>{setQuery("");setStars(false);setNotesOnly(false);setTag("")}}>{pt?"Limpar":"Clear"}</button>
     </div>
     {!busy && !past.length && <p>{t.empty}</p>}
     {past.map(row => <div key={row.id}><article>
       <time>{row.starred && "★ "}{row.title && row.title+" · "}{new Date(row.started_ms).toLocaleString(lang)}</time>
       <span>{row.status === "interrupted" ? "—" : duration(row.duration_ms)}</span>
       <b>{t[row.status]}</b>
-    </article><Tracks row={row} pt={pt} update={patch=>setRows(current=>current.map(item=>item.id===row.id?{...item,...patch}:item))}/></div>)}
+    </article><Tracks row={row} pt={pt} locked={!!job} remove={()=>setRows(prev=>prev.filter(r=>r.id!==row.id))} update={patch=>setRows(current=>current.map(item=>item.id===row.id?{...item,...patch}:item))}/></div>)}
   </main>;
 }
 
-function Tracks({row,pt,update}:{row:Session;pt:boolean;update:(patch:Partial<Session>)=>void}) {
+function Tracks({row,pt,update,locked,remove}:{locked:boolean;remove:()=>void;row:Session;pt:boolean;update:(patch:Partial<Session>)=>void}) {
   const {id}=row;
   const players = useRef<HTMLAudioElement[]>([]);
   const [at,setAt]=useState(0);
@@ -145,6 +220,21 @@ function Tracks({row,pt,update}:{row:Session;pt:boolean;update:(patch:Partial<Se
   const [message,setMessage]=useState("");
   const [draft,setDraft]=useState({title:row.title,notes:row.notes,tags:row.tags,starred:row.starred});
   useEffect(()=>{void invoke<string[]>("tracks",{id}).then(setPaths).catch(e=>setMessage(String(e)))},[id]);
+  const [scope,setScope]=useState("");
+  async function erase(){
+    pause();
+    setPending(true);
+    try{
+      await invoke("remove_content",{id,scope});
+      if(scope==="session")remove();
+      else {
+        players.current=[];
+        setPaths(await invoke<string[]>("tracks",{id}));
+      }
+      setScope("");
+    } catch(e){setMessage(String(e))}
+    finally{setPending(false)}
+  }
   async function submit(transcribe:boolean){
     setPending(true);
     setMessage("");
@@ -179,6 +269,8 @@ function Tracks({row,pt,update}:{row:Session;pt:boolean;update:(patch:Partial<Se
         onEnded={()=>{if(players.current.every(p=>p.paused)){setPlaying(false);setAt(0)}}}
         src={convertFileSrc(path)}/>
     </label>)}
+    <Assistant id={id} pt={pt} transcript={row.transcript} notes={draft.notes}
+      suggest={(title,tags)=>setDraft({...draft,title:title||draft.title,tags:tags||draft.tags})}/>
     <div className="fields">
       <label>{pt?"Título":"Title"}<input value={draft.title} onChange={e=>setDraft({...draft,title:e.target.value})}/></label>
       <label>Tags<input value={draft.tags} onChange={e=>setDraft({...draft,tags:e.target.value})}/></label>
@@ -186,7 +278,16 @@ function Tracks({row,pt,update}:{row:Session;pt:boolean;update:(patch:Partial<Se
       <label><input type="checkbox" checked={draft.starred} onChange={e=>setDraft({...draft,starred:e.target.checked})}/>{pt?"Favorita":"Favorite"}</label>
     </div>
     <button disabled={pending} onClick={()=>submit(false)}>{pt?"Salvar":"Save"}</button>
-    {!!paths.length && <button disabled={pending} onClick={()=>submit(true)}>{pt?"Transcrever localmente":"Transcribe locally"}</button>}
+    {!!paths.length && <button disabled={pending||locked} onClick={()=>submit(true)}>{pt?"Transcrever localmente":"Transcribe locally"}</button>}
+    <div className="filters">
+      <select disabled={pending||locked} value={scope} onChange={e=>setScope(e.target.value)}>
+        <option value="">{pt?"Excluir…":"Delete…"}</option>
+        {paths.map(path=>path.endsWith("mic.wav")?<option key="mic" value="mic">{pt?"Só microfone":"Microphone only"}</option>:<option key="system" value="system">{pt?"Só sistema":"System only"}</option>)}
+        {!!paths.length&&<option value="audio">{pt?"Todo o áudio":"All audio"}</option>}
+        <option value="session">{pt?"Reunião inteira":"Entire meeting"}</option>
+      </select>
+      {scope&&<button className="danger" disabled={pending||locked} onClick={erase}>{pt?"Confirmar exclusão permanente":"Confirm permanent deletion"}</button>}
+    </div>
     <p role="status">{pending?"…":message}</p>
     {row.transcript && <>
       <button onClick={()=>navigator.clipboard.writeText(row.transcript).catch(e=>setMessage(String(e)))}>

@@ -30,14 +30,15 @@ struct Track {
 }
 pub struct Capture(Vec<Track>);
 impl Capture {
-    pub fn open(dir: &Path, mic: bool, system: bool) -> Result<Self> {
+    pub fn open(dir: &Path, mic: bool, system: bool, input: Option<&str>) -> Result<Self> {
         std::fs::create_dir_all(dir).map_err(err)?;
         let start = Instant::now();
         let mut tracks = Self(Vec::new());
         for (enabled, output, name) in [(mic, false, "mic.wav"), (system, true, "system.wav")] {
             if enabled {
                 tracks.0.push(
-                    track(&dir.join(name), output, start).map_err(|e| format!("{name}: {e}"))?,
+                    track(&dir.join(name), output, start, input)
+                        .map_err(|e| format!("{name}: {e}"))?,
                 )
             }
         }
@@ -86,10 +87,17 @@ impl Drop for Capture {
     }
 }
 
-fn track(path: &Path, output: bool, start: Instant) -> Result<Track> {
+fn track(path: &Path, output: bool, start: Instant, input: Option<&str>) -> Result<Track> {
     let host = cpal::default_host();
     let device = if output {
         host.default_output_device()
+    } else if let Some(id) = input.filter(|v| !v.is_empty()) {
+        Some(
+            host.input_devices()
+                .map_err(err)?
+                .find(|d| d.id().is_ok_and(|i| i.to_string() == id))
+                .ok_or("Selected microphone disconnected")?,
+        )
     } else {
         host.default_input_device()
     }
@@ -239,4 +247,17 @@ fn preserves_offset_and_gap_at_bluetooth_rate() {
     assert_eq!(samples[4799], 0);
     assert_eq!(samples[4800], 32767);
     assert_eq!(samples[14400], -32767);
+}
+
+pub fn inputs() -> Result<Vec<(String, String)>> {
+    Ok(cpal::default_host()
+        .input_devices()
+        .map_err(err)?
+        .filter_map(|device| {
+            Some((
+                device.id().ok()?.to_string(),
+                device.description().ok()?.name().to_string(),
+            ))
+        })
+        .collect())
 }
