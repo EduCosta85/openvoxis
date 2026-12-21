@@ -1,6 +1,8 @@
 #![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
 mod live;
 mod media;
+mod meeting;
+mod screen;
 use meeting_core::{Clock, Session};
 use platform::capture::Capture;
 use platform::DemoClock;
@@ -19,6 +21,7 @@ struct App(
 
 #[tauri::command]
 fn sessions(
+    handle: tauri::AppHandle,
     app: State<App>,
     action: String,
     id: Option<String>,
@@ -53,6 +56,7 @@ fn sessions(
                             }
                         }
                         *active = Some((session.id, capture));
+                        meeting::install(&handle);
                     }
                     Err(e) => {
                         db.interrupt(&session.id).map_err(|e| e.to_string())?;
@@ -65,6 +69,7 @@ fn sessions(
             let key = id.as_deref().ok_or("Missing session")?;
             if active.as_ref().is_some_and(|(current, _)| current == key) {
                 if let Some((_, mut capture)) = active.take() {
+                    meeting::uninstall(&handle);
                     if let Ok(mut worker) = app.4.lock() {
                         worker.stop()
                     }
@@ -83,13 +88,14 @@ fn sessions(
 }
 
 #[tauri::command]
-fn levels(app: State<App>) -> Result<Vec<u32>, String> {
+fn levels(handle: tauri::AppHandle, app: State<App>) -> Result<Vec<u32>, String> {
     let mut active = app.2.lock().map_err(|_| "Audio unavailable")?;
     if let Some((_, capture)) = active.as_ref() {
         match capture.levels() {
             Ok(values) => return Ok(values),
             Err(e) => {
                 let (key, mut capture) = active.take().unwrap();
+                meeting::uninstall(&handle);
                 if let Ok(mut worker) = app.4.lock() {
                     worker.stop()
                 }
@@ -122,6 +128,7 @@ fn tracks(app: State<App>, id: String) -> Vec<String> {
 
 fn main() {
     tauri::Builder::default()
+        .plugin(tauri_plugin_global_shortcut::Builder::new().build())
         .setup(|app| {
             let dir = app.path().app_data_dir()?;
             std::fs::create_dir_all(&dir)?;
@@ -145,11 +152,17 @@ fn main() {
             tracks,
             edit,
             transcribe,
+            voice_bank,
             assistant,
             inputs,
             live::live_text,
+            screen::add_screen,
+            media::retention,
             media::import_files,
             media::remove_content,
+            meeting::mark,
+            meeting::teams,
+            meeting::report,
             pending,
             extra
         ])
@@ -188,6 +201,13 @@ async fn transcribe(app: State<'_, App>, id: String) -> Result<String, String> {
     if paths.is_empty() {
         return Err("No audio".into());
     }
+    {
+        let db = app.0.lock().map_err(|_| "Storage unavailable")?;
+        if !db.completed(&id).map_err(|e| e.to_string())? {
+            return Err("Active session".into());
+        }
+        db.put(&id, "all_tracks", "no").map_err(|e| e.to_string())?;
+    }
     let (python, model) = runtime()?;
     let language = app
         .0
@@ -200,19 +220,54 @@ async fn transcribe(app: State<'_, App>, id: String) -> Result<String, String> {
         .map_err(|_| "Storage unavailable")?
         .attempt(&id)
         .map_err(|e| e.to_string())?;
-    let text = tauri::async_runtime::spawn_blocking(move || {
-        let output = std::process::Command::new(python)
+    let bank = app
+        .0
+        .lock()
+        .map_err(|_| "Storage unavailable")?
+        .voices()
+        .map_err(|e| e.to_string())?;
+    let cache = app.3.parent().unwrap().join("voice-models");
+    let result: serde_json::Value = tauri::async_runtime::spawn_blocking(move || {
+        use std::io::Write;
+        let mut profiles = serde_json::Map::new();
+        for (key, _, pair) in bank {
+            profiles.insert(key, serde_json::from_str(&pair).map_err(|e| e.to_string())?);
+        }
+        let mut cmd = std::process::Command::new(python);
+        let voices = std::env::var_os("OPENVOXIS_VOICES").is_some_and(|v| !v.is_empty());
+        if voices {
+            cmd.stdin(std::process::Stdio::piped());
+        }
+        let mut child = cmd
+            .env("OPENVOXIS_VOICE_CACHE", cache)
+            .env("OPENVOXIS_STRUCTURED", "1")
+            .stdout(std::process::Stdio::piped())
+            .stderr(std::process::Stdio::piped())
             .env("HF_HUB_OFFLINE", "1")
             .env("OPENVOXIS_LANGUAGE", language)
             .args([
                 "-I",
                 "-c",
-                include_str!("../../../../workers/transcription/transcribe.py"),
+                concat!(
+                    include_str!("../../../../workers/speakers/identify.py"),
+                    "\n",
+                    include_str!("../../../../workers/transcription/transcribe.py")
+                ),
             ])
             .arg(model)
             .args(paths)
-            .output()
+            .spawn()
             .map_err(|e| e.to_string())?;
+        if let Some(mut input) = child.stdin.take() {
+            if let Err(e) =
+                input.write_all(serde_json::Value::Object(profiles).to_string().as_bytes())
+            {
+                let _ = child.kill();
+                let _ = child.wait();
+                return Err(e.to_string());
+            }
+        }
+        let output = child.wait_with_output().map_err(|e| e.to_string())?;
         if !output.status.success() {
             return Err(String::from_utf8_lossy(&output.stderr)
                 .lines()
@@ -220,15 +275,42 @@ async fn transcribe(app: State<'_, App>, id: String) -> Result<String, String> {
                 .unwrap_or("Transcription failed")
                 .to_string());
         }
-        String::from_utf8(output.stdout).map_err(|e| e.to_string())
+        serde_json::from_slice(&output.stdout).map_err(|e| e.to_string())
     })
     .await
     .map_err(|e| e.to_string())??;
+    let text = result["text"]
+        .as_str()
+        .ok_or("Missing transcript")?
+        .to_owned();
+    let pairs = result["profiles"]
+        .as_object()
+        .ok_or("Invalid profiles")?
+        .iter()
+        .map(|(k, v)| (k.clone(), v.to_string()))
+        .collect();
     app.0
         .lock()
         .map_err(|_| "Storage unavailable")?
-        .publish(&id, &text)
+        .publish_voices(&id, &text, pairs)
         .map_err(|e| e.to_string())?;
+    let db = app.0.lock().map_err(|_| "Storage unavailable")?;
+    if result["complete"] == true {
+        db.put(&id, "all_tracks", "yes")
+            .map_err(|e| e.to_string())?;
+        if db
+            .get(&id, "expires")
+            .map_err(|e| e.to_string())?
+            .is_empty()
+        {
+            db.put(
+                &id,
+                "expires",
+                &(app.1.now_ms() + 30 * 86_400_000i64).to_string(),
+            )
+            .map_err(|e| e.to_string())?;
+        }
+    }
     Ok(text)
 }
 
@@ -312,4 +394,27 @@ async fn assistant(request: serde_json::Value) -> Result<serde_json::Value, Stri
 #[tauri::command]
 fn inputs() -> Result<Vec<(String, String)>, String> {
     platform::capture::inputs()
+}
+
+#[tauri::command]
+fn voice_bank(
+    app: State<App>,
+    id: Option<String>,
+    name: Option<String>,
+    target: Option<String>,
+) -> Result<Vec<(String, String)>, String> {
+    let mut db = app.0.lock().map_err(|_| "Storage unavailable")?;
+    if let Some(key) = id {
+        if let Some(to) = target {
+            db.merge_voice(&key, &to).map_err(|e| e.to_string())?
+        } else if let Some(label) = name {
+            db.rename_voice(&key, &label).map_err(|e| e.to_string())?
+        }
+    }
+    Ok(db
+        .voices()
+        .map_err(|e| e.to_string())?
+        .into_iter()
+        .map(|(k, n, _)| (k, n))
+        .collect())
 }

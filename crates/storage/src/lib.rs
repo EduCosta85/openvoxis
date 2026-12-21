@@ -12,6 +12,7 @@ impl Store {
  id TEXT PRIMARY KEY, started INTEGER NOT NULL, duration INTEGER NOT NULL DEFAULT 0,
  state TEXT NOT NULL CHECK(state IN ('running','completed','interrupted')));
  CREATE UNIQUE INDEX IF NOT EXISTS active ON demos(state) WHERE state='running';
+ CREATE TABLE IF NOT EXISTS voices(id TEXT PRIMARY KEY,label TEXT NOT NULL,pair TEXT NOT NULL);
  CREATE TABLE IF NOT EXISTS extras(
  id TEXT REFERENCES demos(id) ON DELETE CASCADE,key TEXT,value TEXT,PRIMARY KEY(id,key));
  CREATE TABLE IF NOT EXISTS queue(
@@ -229,4 +230,129 @@ fn queue_attempts_and_cascade() {
     db.stop(id, 1).unwrap();
     db.delete(id).unwrap();
     assert_eq!(db.get(id, "chat").unwrap(), "");
+}
+
+impl Store {
+    pub fn voices(&self) -> Result<Vec<(String, String, String)>> {
+        let mut q = self
+            .0
+            .prepare("SELECT id,label,pair FROM voices ORDER BY rowid")?;
+        let rows = q.query_map([], |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?)))?;
+        rows.collect()
+    }
+    pub fn publish_voices(
+        &mut self,
+        id: &str,
+        text: &str,
+        pairs: Vec<(String, String)>,
+    ) -> Result<()> {
+        if text.trim().is_empty() {
+            return Err(rusqlite::Error::InvalidQuery);
+        }
+        let tx = self.0.transaction()?;
+        for (key, pair) in pairs {
+            let label = format!(
+                "Voice {}",
+                key.get(6..12).ok_or(rusqlite::Error::InvalidQuery)?
+            );
+            tx.execute(
+                "INSERT INTO voices(id,label,pair) VALUES(?1,?2,?3)",
+                params![key, label, pair],
+            )?;
+        }
+        tx.execute("INSERT INTO details(id,transcript) VALUES(?1,?2) ON CONFLICT(id) DO UPDATE SET transcript=excluded.transcript",params![id,text])?;
+        tx.commit()
+    }
+    pub fn rename_voice(&self, id: &str, name: &str) -> Result<()> {
+        if name.trim().is_empty()
+            || self.0.execute(
+                "UPDATE voices SET label=?2 WHERE id=?1",
+                params![id, name.trim()],
+            )? != 1
+        {
+            return Err(rusqlite::Error::InvalidQuery);
+        }
+        Ok(())
+    }
+    pub fn merge_voice(&mut self, source: &str, target: &str) -> Result<()> {
+        let tx = self.0.transaction()?;
+        if source == target
+            || tx.execute(
+                "DELETE FROM voices WHERE id=?1 AND EXISTS(SELECT 1 FROM voices WHERE id=?2)",
+                params![source, target],
+            )? != 1
+        {
+            return Err(rusqlite::Error::InvalidQuery);
+        }
+        tx.execute(
+            "UPDATE details SET transcript=replace(transcript,?1,?2) WHERE instr(transcript,?1)>0",
+            params![format!("] {source}: "), format!("] {target}: ")],
+        )?;
+        tx.commit()
+    }
+}
+
+#[test]
+fn merging_updates_previous_sessions_and_failed_publish_rolls_back() {
+    let mut db = Store::open(Path::new(":memory:")).unwrap();
+    db.start(0).unwrap();
+    let id = &db.list(1).unwrap()[0].id;
+    db.stop(id, 2).unwrap();
+    let profiles = vec![
+        ("voice-abcdef".into(), "[]".into()),
+        ("voice-123456".into(), "[]".into()),
+    ];
+    assert!(db
+        .publish_voices("missing", "draft", profiles.clone())
+        .is_err());
+    assert!(db.voices().unwrap().is_empty());
+    db.publish_voices(id, "[00:00] voice-abcdef: demo", profiles)
+        .unwrap();
+    db.merge_voice("voice-abcdef", "voice-123456").unwrap();
+    assert_eq!(
+        db.list(2).unwrap()[0].transcript,
+        "[00:00] voice-123456: demo"
+    );
+}
+
+impl Store {
+    pub fn eligible(&self, id: &str) -> Result<bool> {
+        self.0.query_row(
+            "SELECT EXISTS(
+        SELECT 1 FROM demos d JOIN details t ON d.id=t.id JOIN extras e ON d.id=e.id
+        WHERE d.id=?1 AND d.state='completed' AND length(trim(t.transcript))>0
+        AND e.key='all_tracks' AND e.value='yes'
+        AND NOT EXISTS(SELECT 1 FROM queue q WHERE q.id=d.id)
+        )",
+            [id],
+            |r| r.get(0),
+        )
+    }
+}
+#[test]
+fn retention_requires_every_track_and_no_pending_work() {
+    let db = Store::open(Path::new(":memory:")).unwrap();
+    db.start(0).unwrap();
+    let id = &db.list(0).unwrap()[0].id;
+    db.publish(id, "text").unwrap();
+    db.stop(id, 1).unwrap();
+    assert!(!db.eligible(id).unwrap());
+    db.put(id, "all_tracks", "yes").unwrap();
+    assert!(db.eligible(id).unwrap());
+    db.enqueue(id).unwrap();
+    assert!(!db.eligible(id).unwrap());
+}
+
+impl Store {
+    pub fn current(&self, now: i64) -> Result<(String, i64)> {
+        self.0.query_row(
+            "SELECT id,started FROM demos WHERE state='running'",
+            [],
+            |r| Ok((r.get(0)?, elapsed(r.get(1)?, now))),
+        )
+    }
+    pub fn append(&self, id: &str, line: &str) -> Result<()> {
+        self.0.execute("INSERT INTO details(id,notes)VALUES(?1,?2) ON CONFLICT(id) DO UPDATE SET notes=trim(notes||char(10)||excluded.notes)",params![id,line])?;
+        Ok(())
+    }
 }

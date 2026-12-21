@@ -31,7 +31,9 @@ export function Assistant({id,pt,transcript,notes,suggest}:{id:string;pt:boolean
    setBusy(true);setError("");
    try{
      localStorage.setItem("ollama",model);
-     const response=await invoke<Result>("assistant",{request:{model,question:q,transcript,notes,language:pt?"Portuguese":"English",agenda:data.agenda,glossary:data.glossary}});
+     const screens=JSON.parse(await invoke<string>("extra",{id,key:"screens"})||"[]")
+       .map((f:{at:number;text:string})=>[f.at,f.text]);
+     const response=await invoke<Result>("assistant",{request:{model,question:q,transcript,notes,screens,language:pt?"Portuguese":"English",agenda:data.agenda,glossary:data.glossary}});
      if(q){
        if(!response.answers.length)throw Error(label("Sem evidência na transcrição","No matching transcript evidence"));
        await save({...data,chat:[...data.chat,...response.answers.map(a=>({...a,model,question:q}))]});
@@ -47,10 +49,18 @@ export function Assistant({id,pt,transcript,notes,suggest}:{id:string;pt:boolean
  function edit(i:number,patch:Partial<Item>){
    void save({...data,items:data.items.map((x,j)=>i===j?{...x,...patch}:x)});
  }
+ async function exportMeeting(){
+   const content=[data.agenda,...data.items.filter(x=>!x.hidden).map(x=>
+     (x.done?"[x] ":"[ ] ")+x.kind+" · "+x.text+" · "+x.owner+"\n“"+x.quote+"”"),
+     notes,transcript,...data.chat.map(x=>[x.question,x.answer,x.quote,x.model].join("\n"))
+   ].filter(Boolean).join("\n\n");
+   try{await invoke("report",{content})}catch(e){setError(String(e))}
+ }
  return <details className="assistant">
    <summary>{label("Assistente e conversa","Assistant and chat")}</summary>
    <p>{label("Usa o Ollama deste computador. Escolha um modelo local instalado.","Uses Ollama on this computer. Choose an installed local model.")}</p>
    <fieldset disabled={!loaded||busy} className="fields">
+    <button onClick={exportMeeting}>{label("Exportar relatório HTML","Export HTML report")}</button>
     <label>{label("Modelo","Model")}<input value={model} onChange={e=>setModel(e.target.value)}/></label>
     <label>{label("Pauta","Agenda")}<textarea value={data.agenda} onChange={e=>setData({...data,agenda:e.target.value})} onBlur={()=>save(data)}/></label>
     <label>{label("Glossário","Glossary")}<input value={data.glossary} onChange={e=>setData({...data,glossary:e.target.value})} onBlur={()=>save(data)}/></label>

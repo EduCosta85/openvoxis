@@ -202,6 +202,7 @@ pub fn remove_content(app: State<App>, id: String, scope: String) -> Result<(), 
         return Err("Linked directory".into());
     }
     match scope.as_str() {
+        "screens" => super::screen::clear(&db, &dir, &key),
         "session" => {
             if dir.try_exists().map_err(err)? {
                 fs::remove_dir_all(dir).map_err(err)?
@@ -240,4 +241,47 @@ fn imports_legacy_without_touching_originals() {
     assert!(row.starred);
     assert_eq!(fs::read_to_string(&p).unwrap(), body);
     fs::remove_dir_all(dir).unwrap();
+}
+
+#[tauri::command]
+pub fn retention(
+    app: State<App>,
+    id: String,
+    days: Option<i64>,
+    confirm: Option<bool>,
+) -> Result<Value, String> {
+    let key = Uuid::parse_str(&id).map_err(err)?.to_string();
+    let db = app.0.lock().map_err(err)?;
+    let now = app.1.now_ms();
+    if let Some(n) = days {
+        if ![-1, 0, 7, 30, 90, 365].contains(&n) {
+            return Err("Invalid retention".into());
+        }
+        let deadline = if n < 0 { -1 } else { now + n * 86_400_000 };
+        db.put(&key, "expires", &deadline.to_string())
+            .map_err(err)?;
+    }
+    let expiry = db
+        .get(&key, "expires")
+        .map_err(err)?
+        .parse::<i64>()
+        .unwrap_or(-1);
+    let eligible = db.eligible(&key).map_err(err)?;
+    let due = expiry >= 0 && expiry <= now;
+    let mut deleted = false;
+    if due && eligible && confirm == Some(true) {
+        let dir = app.3.join(&key);
+        if dir.is_symlink() {
+            return Err("Linked directory".into());
+        }
+        for name in ["mic.wav", "system.wav"] {
+            let p = dir.join(name);
+            if p.try_exists().map_err(err)? {
+                fs::remove_file(p).map_err(err)?
+            }
+        }
+        db.put(&key, "expires", "-1").map_err(err)?;
+        deleted = true;
+    }
+    Ok(serde_json::json!({"expiry":expiry,"due":due,"eligible":eligible,"deleted":deleted}))
 }

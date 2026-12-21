@@ -1,3 +1,7 @@
+import {CallPrompt} from "./CallPrompt";
+import {Screens} from "./Screens";
+import {Retention} from "./Retention";
+import {Voices,voices,showNames,type Profiles} from "./Voices";
 import {Assistant} from "./Assistant";
 import {invoke,convertFileSrc} from "@tauri-apps/api/core";
 import {useEffect, useState, useRef} from "react";
@@ -38,6 +42,8 @@ export function Simulator() {
   const [error, setError] = useState("");
   const [tick, setTick] = useState(0);
   const active = rows.find(row => row.status === "running");
+  const [profiles,setProfiles]=useState<Profiles>({});
+  useEffect(()=>{void voices().then(setProfiles).catch(e=>setWarning(String(e)))},[rows]);
   const [query,setQuery]=useState("");
   const [stars,setStars]=useState(false);
   const [notesOnly,setNotesOnly]=useState(false);
@@ -47,7 +53,7 @@ export function Simulator() {
   const processing=useRef(false);
   const tags=Array.from(new Set(rows.flatMap(row=>row.tags.split(",").map(x=>x.trim()).filter(Boolean)))).sort();
   const past = rows.filter(row => row !== active && (!notesOnly||row.notes.trim()) && (!tag||row.tags.split(',').map(x=>x.trim()).includes(tag)) && (!stars || row.starred) &&
-    [row.title,row.notes,row.tags,row.transcript].join(" ").toLowerCase().includes(query.trim().toLowerCase()));
+    [row.title,row.notes,row.tags,showNames(row.transcript,profiles)].join(" ").toLowerCase().includes(query.trim().toLowerCase()));
 
   async function processQueue(){
     if(processing.current)return;
@@ -129,6 +135,7 @@ export function Simulator() {
         <option value="en">English</option><option value="pt-BR">Português</option>
       </select>
     </header>
+    <CallPrompt pt={pt} ready={!busy&&real} recording={!!active} act={()=>void run(active?"stop":"start")}/>
     <section>
       <small>{active ? t.running : real ? "OpenVoxis" : t.demo}</small>
       <h1>{real ? pt ? "Gravação local" : "Local recording" : t.title}</h1>
@@ -145,7 +152,7 @@ export function Simulator() {
           <option value="">{pt?"Automático":"Auto"}</option><option value="pt">Português</option><option value="en">English</option>
         </select></>}
       </fieldset>
-      <p>{real ? pt ? "As trilhas ficam neste computador até remoção manual." : "Tracks stay on this computer until manually removed." : t.detail}</p>
+      <p>{real ? pt ? "As trilhas ficam neste computador. Revise o prazo após a transcrição." : "Tracks stay on this computer. Review the deadline after transcription." : t.detail}</p>
       {levels.map((v,i)=><meter key={i} aria-label={mic && i===0?"Mic":"System"} value={v} max={100}/>)}
       <div role="timer">{duration(active ? active.duration_ms + tick : 0)}</div>
       {error && <p role="alert">{error}</p>}
@@ -154,10 +161,16 @@ export function Simulator() {
       </button>
     </section>
     {active&&real&&<div key={active.id}>
+      <button onClick={()=>invoke<string>("mark").then(setWarning).catch(e=>setWarning(String(e)))}>★ {pt?"Marcar":"Mark"} · {/Mac/.test(navigator.platform)?"⌃⌥⌘M":"Ctrl+Alt+Shift+M"}</button>
       {warning&&<aside>{warning}</aside>}
       {text&&<pre className="live">{text}</pre>}
+      <Screens id={active.id} pt={pt} at={(active.duration_ms+tick)/1000}/>
       <Assistant id={active.id} pt={pt} transcript={text} notes={active.notes}/>
     </div>}
+    <Voices profiles={profiles} pt={pt} refresh={(p,merged)=>{
+      setProfiles(p);
+      if(merged)void sessions("list").then(setRows);
+    }}/>
     <div className="library-head"><h2>{t.history}</h2>
       <button disabled={busy||!!active||!!job} onClick={importFiles}>{pt?"Importar arquivos":"Import files"}</button>
     </div>
@@ -175,7 +188,7 @@ export function Simulator() {
       <time>{row.starred && "★ "}{row.title && row.title+" · "}{new Date(row.started_ms).toLocaleString(lang)}</time>
       <span>{row.status === "interrupted" ? "—" : duration(row.duration_ms)}</span>
       <b>{t[row.status]}</b>
-    </article><Tracks row={row} pt={pt} locked={!!job} remove={()=>setRows(prev=>prev.filter(r=>r.id!==row.id))} update={patch=>setRows(current=>current.map(item=>item.id===row.id?{...item,...patch}:item))}/></div>)}
+    </article><Tracks row={{...row,transcript:showNames(row.transcript,profiles)}} pt={pt} locked={!!job} remove={()=>setRows(prev=>prev.filter(r=>r.id!==row.id))} update={patch=>setRows(current=>current.map(item=>item.id===row.id?{...item,...patch}:item))}/></div>)}
   </main>;
 }
 
@@ -269,6 +282,8 @@ function Tracks({row,pt,update,locked,remove}:{locked:boolean;remove:()=>void;ro
         onEnded={()=>{if(players.current.every(p=>p.paused)){setPlaying(false);setAt(0)}}}
         src={convertFileSrc(path)}/>
     </label>)}
+    {!!paths.length&&!pending&&!locked&&<Retention key={row.transcript.length} id={id} pt={pt} onDeleted={()=>{pause();players.current=[];setPaths([])}}/>}
+    <Screens id={id} pt={pt} at={at} jump={paths.length?t=>void play(t):undefined}/>
     <Assistant id={id} pt={pt} transcript={row.transcript} notes={draft.notes}
       suggest={(title,tags)=>setDraft({...draft,title:title||draft.title,tags:tags||draft.tags})}/>
     <div className="fields">
