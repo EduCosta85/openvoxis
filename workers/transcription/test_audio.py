@@ -16,3 +16,7 @@ class DecodeAudio(unittest.TestCase):
                 out.writeframes(bytes(96000))
             samples = decode_audio(str(path), sampling_rate=16000)
             self.assertEqual(len(samples), 16000)
+
+
+if __name__ == "__main__":
+    unittest.main()
