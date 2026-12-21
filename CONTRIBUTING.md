@@ -1,6 +1,6 @@
 # Contributing
 
-Start with the [architecture](docs/architecture.md). Please use issues for design feedback and reproducible bug reports while licensing is pending. Include OS, tool versions, steps, expected and observed behavior. Use synthetic examples only. Keep reports respectful and focused on the work.
+Start with the [architecture](docs/architecture.md). Please use issues for design feedback and reproducible bug reports and submit focused pull requests with tests. Contributions are provided under Apache-2.0. Include OS, tool versions, steps, expected and observed behavior. Use synthetic examples only. Keep reports respectful and focused on the work.
 
 Run these checks after installing dependencies from the README.
 

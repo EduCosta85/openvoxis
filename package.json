@@ -1,1 +1,10 @@
-{"name":"openvoxis","private":true,"packageManager":"pnpm@11.20.0","scripts":{"desktop":"pnpm --filter @openvoxis/desktop tauri dev","build":"pnpm --filter @openvoxis/desktop build"}}
+{
+  "name": "openvoxis",
+  "private": true,
+  "packageManager": "pnpm@11.20.0",
+  "scripts": {
+    "desktop": "pnpm --filter @openvoxis/desktop tauri dev",
+    "build": "pnpm --filter @openvoxis/desktop build"
+  },
+  "license": "Apache-2.0"
+}

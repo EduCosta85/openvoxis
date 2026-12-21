@@ -38,4 +38,4 @@ No device hot swap, echo removal, drift compensation, automatic retention or aut
 
 ## License
 
-License selection is pending. No open-source license has been granted yet.
+OpenVoxis is licensed under the [Apache License, Version 2.0](LICENSE). Third-party libraries and model weights retain their respective licenses.
