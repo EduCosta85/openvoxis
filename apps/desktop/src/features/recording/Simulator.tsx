@@ -1,5 +1,5 @@
 import {invoke,convertFileSrc} from "@tauri-apps/api/core";
-import {useEffect, useState} from "react";
+import {useEffect, useState, useRef} from "react";
 import {sessions, type Session} from "../../ipc/sessions";
 import {messages} from "../../locales";
 
@@ -106,6 +106,40 @@ export function Simulator() {
 
 function Tracks({row,pt,update}:{row:Session;pt:boolean;update:(patch:Partial<Session>)=>void}) {
   const {id}=row;
+  const players = useRef<HTMLAudioElement[]>([]);
+  const [at,setAt]=useState(0);
+  const [playing,setPlaying]=useState(false);
+  const anchor = useRef(0);
+  function pause(){
+    for(const player of players.current) player?.pause();
+    setPlaying(false);
+  }
+  async function play(from:number){
+    const audio = players.current.filter(Boolean);
+    if (!audio.length) return;
+    anchor.current = audio.reduce((longest,p,i)=>
+      (p.duration || 0) > (audio[longest].duration || 0) ? i : longest,0);
+    try {
+      await Promise.all(audio.map(async p=>{
+        if (Number.isFinite(p.duration) && p.duration<=from) return;
+        p.currentTime=from;
+        await p.play();
+      }));
+      setPlaying(true);
+    } catch(e) {
+      pause();
+      setMessage(String(e));
+    }
+  }
+  function follow(source:HTMLAudioElement,index:number){
+    if (index!==anchor.current) return;
+    setAt(source.currentTime);
+    if (!playing || source.paused) return;
+    players.current.forEach(p=>{
+      if (p && p!==source && !p.paused && Math.abs(p.currentTime-source.currentTime)>0.15)
+        p.currentTime=source.currentTime;
+    });
+  }
   const [paths,setPaths]=useState<string[]>([]);
   const [pending,setPending]=useState(false);
   const [message,setMessage]=useState("");
@@ -126,11 +160,24 @@ function Tracks({row,pt,update}:{row:Session;pt:boolean;update:(patch:Partial<Se
     } catch(e){setMessage(String(e))}
     finally{setPending(false)}
   }
-  return <details>
+  return <details onToggle={e=>{if(!e.currentTarget.open) pause()}}>
     <summary>{pt?"Detalhes e anotações":"Details and notes"} · {paths.length} {pt?"trilha(s)":"track(s)"}</summary>
-    {paths.map(path=><label className="track" key={path}>
+    {paths.length>0 && <div className="transport">
+      <button type="button" onClick={()=>playing?pause():void play(at)}>
+        {playing ? pt?"Pausar":"Pause" : pt?"Ouvir reunião":"Play meeting"}
+      </button>
+      <button type="button" onClick={()=>setDraft({...draft,notes:draft.notes+(draft.notes?"\n":"")+"["+duration(at*1000)+"] "})}>
+        {pt?"Anotar em ":"Note at "}{duration(at*1000)}
+      </button>
+    </div>}
+    {paths.map((path,index)=><label className="track" key={path}>
       {path.endsWith("mic.wav") ? pt?"Microfone":"Microphone" : pt?"Sistema":"System"}
-      <audio controls preload="none" src={convertFileSrc(path)}/>
+      <audio controls preload="metadata" ref={el=>{if(el)players.current[index]=el}}
+        onTimeUpdate={e=>follow(e.currentTarget,index)}
+        onPlay={()=>{if(!playing)anchor.current=index}}
+        onPause={e=>{if(playing && !e.currentTarget.ended)pause()}}
+        onEnded={()=>{if(players.current.every(p=>p.paused)){setPlaying(false);setAt(0)}}}
+        src={convertFileSrc(path)}/>
     </label>)}
     <div className="fields">
       <label>{pt?"Título":"Title"}<input value={draft.title} onChange={e=>setDraft({...draft,title:e.target.value})}/></label>
@@ -141,6 +188,16 @@ function Tracks({row,pt,update}:{row:Session;pt:boolean;update:(patch:Partial<Se
     <button disabled={pending} onClick={()=>submit(false)}>{pt?"Salvar":"Save"}</button>
     {!!paths.length && <button disabled={pending} onClick={()=>submit(true)}>{pt?"Transcrever localmente":"Transcribe locally"}</button>}
     <p role="status">{pending?"…":message}</p>
-    {row.transcript && <pre>{row.transcript}</pre>}
+    {row.transcript && <>
+      <button onClick={()=>navigator.clipboard.writeText(row.transcript).catch(e=>setMessage(String(e)))}>
+        {pt?"Copiar transcrição":"Copy transcript"}
+      </button>
+      {row.transcript.split("\n").map((line,index)=>{
+        const match=/^\[(\d+):(\d+)\]/.exec(line);
+        if(!match || !paths.length)return <p key={index}>{line}</p>;
+        const seconds=Number(match[1])*60+Number(match[2]);
+        return <button key={index} className="utterance" onClick={()=>void play(seconds)}>{line}</button>;
+      })}
+    </>}
   </details>;
 }

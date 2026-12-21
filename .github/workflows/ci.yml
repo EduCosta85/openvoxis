@@ -23,6 +23,7 @@ jobs:
       - run: pnpm install --frozen-lockfile
       - run: cargo fmt --all --check
       - run: uv run --locked python -m unittest discover -s tests/contract
+      - run: uv run --locked --all-packages --extra cpu python workers/transcription/test_audio.py
       - run: pnpm build
       - run: cargo test --workspace --locked
       - run: pnpm --filter @openvoxis/desktop tauri build --debug --no-bundle

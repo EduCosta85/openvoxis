@@ -11,3 +11,9 @@ Use synthetic speech or consented test audio only. For each installed OS build r
 5. Interrupt capture and verify the last checkpoint plays after reopening. Test failed reprocessing against an existing transcript.
 
 These steps require hardware. Passing CI alone does not qualify a release.
+
+## Offline test
+
+After installing the optional CPU extras, run `uv run --locked --all-packages --extra cpu python workers/transcription/test_audio.py`. This decodes a one-second, 48 kHz synthetic WAV through the real faster-whisper codec without fetching weights. The PyAV version is constrained because newer releases removed a keyword the decoder passes to av.open.
+
+For an end-to-end smoke test, pass a local CTranslate2 model directory and a synthetic speech file to `workers/transcription/transcribe.py` using the same Python environment. Verify that each timestamp, source label and spoken phrase is present. Do not commit weights, audio or logs.
