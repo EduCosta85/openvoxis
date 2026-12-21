@@ -2,9 +2,9 @@
 
 Local-first meeting intelligence for macOS and Windows.
 
-**Developer preview · Session simulator** — start a timer, stop it, and reopen the desktop app to see your local history. Quit during a simulation to test recovery. The next launch labels the unfinished session as interrupted.
+**Developer preview.** Choose the default microphone, system output or both and press Record. With neither selected, the timer runs in simulation mode. Expand a history entry for independent playback, title, notes, tags, favorites and offline transcription. Search across saved content.
 
-This build captures no audio or screen content. It needs no account, AI model or cloud service. Native capture, transcription and the assistant are planned.
+Capture is experimental. Test your device and permissions before relying on it. This preview keeps local audio until manually removed. No screen capture, accounts or automatic uploads.
 
 [Português](docs/pt-BR.md) · [Architecture](docs/architecture.md) · [Contributing](CONTRIBUTING.md)
 
@@ -19,7 +19,15 @@ pnpm install --frozen-lockfile
 pnpm desktop
 ~~~
 
-The Tauri window provides the Rust session commands. Opening the Vite URL alone cannot access them. The simulator saves IDs, timestamps, status and completed durations in demo.sqlite under the app data directory for io.github.educosta85.openvoxis.
+The Tauri window provides the Rust session commands. Opening the Vite URL alone cannot access them. The application stores metadata in demo.sqlite and separate 48 kHz mono PCM files under meetings/<id>/ in the app data directory for io.github.educosta85.openvoxis. Quitting during capture marks the session interrupted on next launch. The WAV header is checkpointed about once per second. A crash can lose the latest unflushed audio.
+
+## Optional local transcription
+
+Install the CPU worker with `uv sync --locked --all-packages --extra cpu`. Set OPENVOXIS_PYTHON to the absolute path of the virtual environment's Python executable and OPENVOXIS_MODEL to a local faster-whisper CTranslate2 model directory. Restart the app from that environment. The worker runs only on request, uses local files and never substitutes a model. Track labels indicate audio sources, not identified speakers.
+
+## Current limits
+
+No device hot swap, echo removal, drift compensation, automatic retention or automatic speaker recognition yet. The Windows and macOS CI jobs compile without accessing devices. See [hardware checks](docs/audio.md).
 
 ## Roadmap
 

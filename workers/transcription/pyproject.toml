@@ -1,0 +1,7 @@
+[project]
+name = "openvoxis-transcription"
+version = "0.1.0"
+requires-python = ">=3.11"
+
+[project.optional-dependencies]
+cpu = ["faster-whisper>=1.1,<2"]

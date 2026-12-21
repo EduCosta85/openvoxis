@@ -8,8 +8,27 @@
     "frontendDist": "../dist"
   },
   "app": {
-    "windows": [{"title":"OpenVoxis","width":980,"height":720,"minWidth":420,"minHeight":480}],
-    "security": {"csp":"default-src 'self'; connect-src 'self' ipc: http://ipc.localhost; style-src 'self' 'unsafe-inline'"}
+    "windows": [
+      {
+        "title": "OpenVoxis",
+        "width": 980,
+        "height": 720,
+        "minWidth": 420,
+        "minHeight": 480
+      }
+    ],
+    "security": {
+      "csp": "default-src 'self'; connect-src 'self' ipc: http://ipc.localhost; style-src 'self' 'unsafe-inline'; media-src 'self' asset: http://asset.localhost",
+      "assetProtocol": {
+        "enable": true,
+        "scope": [
+          "$APPDATA/meetings/*/mic.wav",
+          "$APPDATA/meetings/*/system.wav"
+        ]
+      }
+    }
   },
-  "bundle": {"active":false}
+  "bundle": {
+    "active": false
+  }
 }

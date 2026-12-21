@@ -17,3 +17,17 @@ button:disabled { opacity:.6 }
 h2 { margin:32px 0 14px; font-size:20px }
 article { padding:16px 0; border-top:1px solid #ccd8d4; font-size:14px; font-variant-numeric:tabular-nums }
 b { color:#216654 }
+fieldset { border:0; display:flex; gap:18px; padding:14px 0; margin:0; flex-wrap:wrap }
+input { accent-color:#77efc6; margin-right:8px }
+meter { margin:8px 10px 0 0; width:40% }
+.track { display:flex; align-items:center; gap:14px; padding-bottom:12px; font-size:14px }
+audio { flex:1; min-width:120px; height:36px }
+.filters {display:flex;gap:12px;align-items:center;flex-wrap:wrap;margin-bottom:16px}
+summary {cursor:pointer;padding-bottom:16px}
+.fields {display:grid;gap:12px;padding:12px 0}
+.fields input:not([type=checkbox]),textarea,input[type=search] {display:block;box-sizing:border-box;border:1px solid #baccca;border-radius:8px;padding:10px;font:inherit}
+.fields input:not([type=checkbox]),textarea {width:100%;margin-top:4px}
+textarea {min-height:6em}
+pre {white-space:pre-wrap;line-height:1.6}
+details button {margin:4px 8px 8px 0}
+details,time,pre {overflow-wrap:anywhere}

@@ -14,6 +14,11 @@ pub struct Session {
     pub started_ms: i64,
     pub duration_ms: i64,
     pub status: Status,
+    pub title: String,
+    pub notes: String,
+    pub tags: String,
+    pub starred: bool,
+    pub transcript: String,
 }
 
 pub trait Clock {

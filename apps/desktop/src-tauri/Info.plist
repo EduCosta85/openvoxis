@@ -1,0 +1,5 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<plist version="1.0"><dict>
+<key>NSMicrophoneUsageDescription</key><string>Record your microphone when you select it for a meeting.</string>
+<key>NSAudioCaptureUsageDescription</key><string>Record system audio when you select it for a meeting.</string>
+</dict></plist>
