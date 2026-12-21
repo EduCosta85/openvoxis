@@ -1,0 +1,8 @@
+{
+  "name":"@openvoxis/desktop",
+  "private":true,
+  "type":"module",
+  "scripts":{"dev":"vite --port 1420 --strictPort","build":"tsc --noEmit && vite build","tauri":"tauri"},
+  "dependencies":{"react":"^19","react-dom":"^19","@tauri-apps/api":"^2"},
+  "devDependencies":{"typescript":"^6","vite":"^8","@types/react":"^19","@types/react-dom":"^19","@tauri-apps/cli":"^2"}
+}

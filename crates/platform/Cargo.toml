@@ -1,0 +1,8 @@
+[package]
+name = "platform"
+version.workspace = true
+edition.workspace = true
+publish = false
+
+[dependencies]
+meeting-core.workspace = true

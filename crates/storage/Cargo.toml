@@ -1,0 +1,10 @@
+[package]
+name = "storage"
+version.workspace = true
+edition.workspace = true
+publish = false
+
+[dependencies]
+meeting-core.workspace = true
+rusqlite = { version = "0.37", features = ["bundled"] }
+uuid = { version = "1", features = ["v4"] }

@@ -1,0 +1,14 @@
+# Contributing
+
+Start with the [architecture](docs/architecture.md). Please use issues for design feedback and reproducible bug reports while licensing is pending. Include OS, tool versions, steps, expected and observed behavior. Use synthetic examples only. Keep reports respectful and focused on the work.
+
+Run these checks after installing dependencies from the README.
+
+~~~sh
+pnpm build
+cargo fmt --all --check
+cargo test --workspace --locked
+uv run --locked python -m unittest discover -s tests/contract
+~~~
+
+For protocol changes, add both valid and invalid fixtures and test them in Rust and Python. Include both English and Brazilian Portuguese strings for UI changes.
