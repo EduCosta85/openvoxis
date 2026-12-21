@@ -1,0 +1,19 @@
+# Desktop preview acceptance matrix
+
+Each row describes a working path and its remaining acceptance criteria. CI compiles on macOS and Windows and runs synthetic fixtures. Device behavior and model quality require separate tests.
+
+| Area | Implemented path | Remaining for parity |
+| --- | --- | --- |
+| A01–A03 Audio | Two mono WAV writers, meters, source mute, saved input choice, reconnection on error, silence for gaps and conservative text deduplication | Measure long-session drift, automatic rate changes, full duplex hardware, native echo cancellation and independent partial startup |
+| A04–A05 Lifecycle | Teams window heuristics, in-app prompts, minimize during capture, checkpoints and pending queue | Verify real Teams sharing, nonactivating panel, microphone ownership and exact crash repair |
+| T01–T04 Transcription | Isolated live process, rolling revisions, final per-track language voting, fixed languages, retry and batch import | Rich live speaker revisions, container and filename date parsing, configurable timezone, measured accuracy/latency and queue management |
+| V01–V02 Voices | Optional dual embeddings, persistent identities, rename, merge and search | Validate multiple speakers, model compatibility, thresholds and sample audition. No enrollment from real participants in automated tests |
+| B01–B05 Library | Search, favorites, tags, notes, metadata suggestions, playback, timed jumps and deletion | Rich note editor, highlighted sentences and detailed processing progress |
+| S01–S02 Screens | Explicit PNGs, interactive Mac region selection, timestamped OCR, playback links, expandable images, independent image deletion | Automatic shared-window detection, deduplication, figure descriptions, inline timeline and legacy image migration |
+| I01–I03 Assistant | Agenda, glossary, global mark, evidence checks, editable items, local collection, title/tags, HTML report | Backpressure, closing review, item lifecycle reconciliation, replay and quality metrics |
+| I04–I06 Sources | Local meeting search, chosen text documents, source excerpts and history | MCP and scoped Git adapters, context planning, interruption and broader evaluation |
+| D01–D04 Operations | Explicit audio review, retention safeguards, manual cleanup, model path and queue checks | Full diagnostic graphs, model installer, automatic policies, signed distribution, clean-machine validation and legacy config recovery |
+
+## Manual release gates
+
+Test with synthetic meetings on actual hardware. Compare time offsets at start and finish. Repeat with microphone permission refused, unplugged devices, suspension, missing models, unreadable inputs, interrupted transcription and a full disk. Confirm permissions, packaging, privacy defaults and offline behavior independently for both systems. Do not infer hardware support from a successful compile.

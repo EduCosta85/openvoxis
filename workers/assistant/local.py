@@ -2,14 +2,37 @@
 import http.client
 import json
 import sys
+import os
+import re
+
+
+def shape(fields):
+    return {"type": "object", "properties": fields, "required": list(fields), "additionalProperties": False}
+
+
+def schema(question):
+    text = {"type": "string"}
+    if question:
+        return shape({"answer": text, "quote": text})
+    item = shape({"kind": {"type": "string", "enum": ["decision", "task", "clarification", "topic", "question"]},
+                  "text": text, "owner": text, "quote": text})
+    return shape({"title": text, "tags": {"type": "array", "items": text},
+                  "items": {"type": "array", "items": item}})
 
 
 def run(model, prompt):
     if not model.strip() or "cloud" in model.lower():
         raise ValueError("Select an installed local Ollama model")
-    conn = http.client.HTTPConnection("127.0.0.1", 11434, timeout=120)
+    conn = http.client.HTTPConnection("127.0.0.1", int(os.getenv("OPENVOXIS_OLLAMA_PORT", "11434")), timeout=120)
     try:
-        payload = json.dumps({"model": model, "stream": False, "format": "json",
+        conn.request("POST", "/api/show", json.dumps({"model": model}), {"Content-Type": "application/json"})
+        response = conn.getresponse()
+        details = json.loads(response.read())
+        if response.status != 200 or details.get("remote_host") or details.get("remote_model"):
+            raise ValueError("Select an installed local Ollama model")
+        if "completion" not in details.get("capabilities", []):
+            raise ValueError("This model does not support text generation")
+        payload = json.dumps({"model": model, "stream": False, "format": schema(prompt.startswith("Answer")),
                               "prompt": prompt, "options": {"temperature": 0}})
         conn.request("POST", "/api/generate", payload, {"Content-Type": "application/json"})
         response = conn.getresponse()
@@ -40,8 +63,15 @@ def respond(data, generate=run):
         raise ValueError("A transcript is required")
     question = data.get("question", "").strip()
     result = {"items": [], "tags": [], "title": "", "answers": []}
-    for offset in range(0, len(transcript), 12000):
-        part = transcript[offset:offset+12000]
+    chunks = [("Meeting", transcript[i:i+12000]) for i in range(0, len(transcript), 12000)]
+    if question:
+        words = set(re.findall(r"\w{4,}", question.casefold()))
+        for title, document in data.get("sources", [])[:16]:
+            matches = [line[:700] for line in document.splitlines()
+                       if words.intersection(re.findall(r"\w{4,}", line.casefold()))]
+            if matches:
+                chunks.append((title, "\n".join(matches)[:3000]))
+    for source, part in chunks:
         task = ('Answer the question if supported. JSON {"answer":"","quote":""}. '
                 'Leave both empty when there is no evidence.' if question else
                 'Summarize topics, decisions, tasks, questions and clarifications. '
@@ -57,8 +87,11 @@ def respond(data, generate=run):
         parsed = generate(data["model"], prompt)
         if question:
             quote = str(parsed.get("quote") or "").strip()
-            if quote and quote in part and parsed.get("answer"):
-                result["answers"].append({"answer": str(parsed["answer"]), "quote": quote})
+            answer = str(parsed.get("answer") or "").strip()
+            if not quote and len(answer) >= 4 and answer in part:
+                quote = next(line for line in part.splitlines() if answer in line) if "\n" not in answer else answer
+            if quote and quote in part and answer:
+                result["answers"].append({"answer": str(parsed["answer"]), "quote": quote, "source":source})
         else:
             result["title"] = result["title"] or str(parsed.get("title") or "")[:150]
             result["tags"].extend(str(x) for x in parsed.get("tags", []) if isinstance(x, str))
@@ -68,4 +101,11 @@ def respond(data, generate=run):
 
 
 if __name__ == "__main__":
-    print(json.dumps(respond(json.load(sys.stdin.buffer))))
+    data = json.load(sys.stdin.buffer)
+    if data.get("listModels"):
+        client = http.client.HTTPConnection("127.0.0.1", int(os.getenv("OPENVOXIS_OLLAMA_PORT", "11434")), timeout=4)
+        client.request("GET", "/api/tags")
+        print(json.dumps([m["name"] for m in json.loads(client.getresponse().read())["models"]
+                          if not m.get("remote_host") and "cloud" not in m["name"].lower()]))
+    else:
+        print(json.dumps(respond(data)))

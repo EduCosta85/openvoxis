@@ -88,9 +88,12 @@ fn sessions(
 }
 
 #[tauri::command]
-fn levels(handle: tauri::AppHandle, app: State<App>) -> Result<Vec<u32>, String> {
+fn levels(
+    handle: tauri::AppHandle,
+    app: State<App>,
+) -> Result<Vec<(u32, bool, Option<String>)>, String> {
     let mut active = app.2.lock().map_err(|_| "Audio unavailable")?;
-    if let Some((_, capture)) = active.as_ref() {
+    if let Some((_, capture)) = active.as_mut() {
         match capture.levels() {
             Ok(values) => return Ok(values),
             Err(e) => {
@@ -146,9 +149,28 @@ fn main() {
             ));
             Ok(())
         })
+        .on_window_event(|window, event| {
+            if let tauri::WindowEvent::CloseRequested { api, .. } = event {
+                if window
+                    .state::<App>()
+                    .2
+                    .lock()
+                    .is_ok_and(|capture| capture.is_some())
+                {
+                    api.prevent_close();
+                    if window.is_fullscreen().unwrap_or(false) {
+                        let _ = window.set_fullscreen(false);
+                    } else {
+                        let _ = window.minimize();
+                    }
+                }
+            }
+        })
         .invoke_handler(tauri::generate_handler![
             sessions,
             levels,
+            mute,
+            diagnostics,
             tracks,
             edit,
             transcribe,
@@ -162,6 +184,8 @@ fn main() {
             media::remove_content,
             meeting::mark,
             meeting::teams,
+            meeting::documents,
+            meeting::references,
             meeting::report,
             pending,
             extra
@@ -417,4 +441,45 @@ fn voice_bank(
         .into_iter()
         .map(|(k, n, _)| (k, n))
         .collect())
+}
+
+#[tauri::command]
+fn mute(app: State<App>, id: String, index: usize, value: bool) -> Result<(), String> {
+    let active = app.2.lock().map_err(|_| "Audio unavailable")?;
+    let (_, capture) = active
+        .as_ref()
+        .filter(|(current, _)| current == &id)
+        .ok_or("No matching recording")?;
+    capture.mute(index, value)
+}
+
+#[tauri::command]
+fn diagnostics(app: State<App>) -> serde_json::Value {
+    let pending = app
+        .0
+        .lock()
+        .ok()
+        .and_then(|db| db.pending().ok())
+        .map(|v| v.len());
+    let root = std::env::var_os("OPENVOXIS_VOICES").map(PathBuf::from);
+    let voices = root.map(|dir| {
+        ["ecapa", "resnet"].iter().all(|k| {
+            dir.join(format!("speechbrain-{k}/embedding_model.ckpt"))
+                .is_file()
+        })
+    });
+    let ffmpeg = std::env::var_os("OPENVOXIS_FFMPEG")
+        .map(PathBuf::from)
+        .is_some_and(|p| p.is_file())
+        || std::env::var_os("PATH").is_some_and(|v| {
+            std::env::split_paths(&v).any(|p| {
+                p.join(if cfg!(windows) {
+                    "ffmpeg.exe"
+                } else {
+                    "ffmpeg"
+                })
+                .is_file()
+            })
+        });
+    serde_json::json!({"platform":std::env::consts::OS,"queue":pending,"worker":runtime().err(),"ffmpeg":ffmpeg,"voices":voices})
 }

@@ -36,7 +36,10 @@ export function Simulator() {
   },[mic]);
 
   const [system,setSystem] = useState(false);
-  const [levels,setLevels] = useState<number[]>([]);
+  type Meter=[number,boolean,string|null];
+  const [levels,setLevels] = useState<Meter[]>([]);
+  const [checks,setChecks]=useState<{platform:string;queue:number;worker?:string;ffmpeg:boolean;voices:boolean|null}>();
+  function check(){void invoke<NonNullable<typeof checks>>("diagnostics").then(setChecks).catch(e=>setWarning(String(e)))}
   const [rows, setRows] = useState<Session[]>([]);
   const [busy, setBusy] = useState(true);
   const [error, setError] = useState("");
@@ -109,7 +112,7 @@ export function Simulator() {
     const timer = setInterval(() => setTick(performance.now() - start), 200);
     let canceled = false;
     const poll = setInterval(() => {
-      invoke<number[]>("levels").then(v => { if (!canceled) setLevels(v); })
+      invoke<Meter[]>("levels").then(v => { if (!canceled) setLevels(v); })
         .catch(e => {
           if (!canceled) {
             clearInterval(poll);
@@ -135,6 +138,10 @@ export function Simulator() {
         <option value="en">English</option><option value="pt-BR">Português</option>
       </select>
     </header>
+    <details onToggle={e=>{if(e.currentTarget.open)check()}}>
+      <summary>{pt?"Diagnóstico local":"Local diagnostics"}</summary>
+      {checks&&<p>{checks.platform} · FFmpeg {checks.ffmpeg?"✓":"×"} · Whisper {checks.worker||"✓"} · ECAPA + ResNet {checks.voices===null?"—":checks.voices?"✓":"×"} · {pt?"Fila":"Queue"} {checks.queue}</p>}
+    </details>
     <CallPrompt pt={pt} ready={!busy&&real} recording={!!active} act={()=>void run(active?"stop":"start")}/>
     <section>
       <small>{active ? t.running : real ? "OpenVoxis" : t.demo}</small>
@@ -153,7 +160,11 @@ export function Simulator() {
         </select></>}
       </fieldset>
       <p>{real ? pt ? "As trilhas ficam neste computador. Revise o prazo após a transcrição." : "Tracks stay on this computer. Review the deadline after transcription." : t.detail}</p>
-      {levels.map((v,i)=><meter key={i} aria-label={mic && i===0?"Mic":"System"} value={v} max={100}/>)}
+      {active&&levels.map(([v,muted,problem],i)=><div className="meter" key={i}>
+         <span>{mic&&i===0?"Mic":pt?"Sistema":"System"}</span><meter value={v} max={100}/>
+         <button onClick={()=>invoke("mute",{id:active.id,index:i,value:!muted}).catch(e=>setWarning(String(e)))}>{muted?pt?"Reativar":"Unmute":pt?"Silenciar":"Mute"}</button>
+         {problem&&<p role="alert">{pt?"Reconectando":"Reconnecting"} · {problem}</p>}
+      </div>)}
       <div role="timer">{duration(active ? active.duration_ms + tick : 0)}</div>
       {error && <p role="alert">{error}</p>}
       <button disabled={busy} onClick={() => run(error ? "list" : active ? "stop" : "start")}>

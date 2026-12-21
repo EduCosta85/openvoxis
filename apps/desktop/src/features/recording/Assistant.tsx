@@ -1,8 +1,8 @@
 import {invoke} from "@tauri-apps/api/core";
-import {useEffect,useState} from "react";
+import {useEffect,useState,useRef} from "react";
 
 type Item={kind:string;text:string;quote:string;owner:string;done?:boolean;hidden?:boolean};
-type Reply={question:string;answer:string;quote:string;model:string};
+type Reply={source?:string;question:string;answer:string;quote:string;model:string};
 type Result={items:Item[];title:string;tags:string[];answers:Reply[]};
 type Saved={items:Item[];chat:Reply[];agenda:string;glossary:string};
 const initial:Saved={items:[],chat:[],agenda:"",glossary:""};
@@ -11,6 +11,11 @@ export function Assistant({id,pt,transcript,notes,suggest}:{id:string;pt:boolean
  const [data,setData]=useState(initial);
  const [loaded,setLoaded]=useState(false);
  const [model,setModel]=useState(localStorage.getItem("ollama")||"");
+ const [history,setHistory]=useState(false);
+ const [models,setModels]=useState<string[]>([]);
+ const [docs,setDocs]=useState<[string,string][]>([]);
+ const [auto,setAuto]=useState(false);
+ const last=useRef("");
  const [question,setQuestion]=useState("");
  const [busy,setBusy]=useState(false);
  const [error,setError]=useState("");
@@ -33,7 +38,8 @@ export function Assistant({id,pt,transcript,notes,suggest}:{id:string;pt:boolean
      localStorage.setItem("ollama",model);
      const screens=JSON.parse(await invoke<string>("extra",{id,key:"screens"})||"[]")
        .map((f:{at:number;text:string})=>[f.at,f.text]);
-     const response=await invoke<Result>("assistant",{request:{model,question:q,transcript,notes,screens,language:pt?"Portuguese":"English",agenda:data.agenda,glossary:data.glossary}});
+     const sources=q&&history?await invoke<[string,string][]>("references",{id,question:q}):[];
+     const response=await invoke<Result>("assistant",{request:{model,sources:[...sources,...docs],question:q,transcript,notes,screens,language:pt?"Portuguese":"English",agenda:data.agenda,glossary:data.glossary}});
      if(q){
        if(!response.answers.length)throw Error(label("Sem evidência na transcrição","No matching transcript evidence"));
        await save({...data,chat:[...data.chat,...response.answers.map(a=>({...a,model,question:q}))]});
@@ -46,6 +52,17 @@ export function Assistant({id,pt,transcript,notes,suggest}:{id:string;pt:boolean
    }catch(e){setError(String(e))}
    finally{setBusy(false)}
  }
+ const pulse=useRef(()=>{});
+ pulse.current=()=>{
+   if(!auto||busy||!loaded||!model||!transcript||transcript===last.current)return;
+   last.current=transcript;
+   void ask("");
+ };
+ useEffect(()=>{
+   if(!auto)return;
+   const timer=setInterval(()=>pulse.current(),60000);
+   return ()=>clearInterval(timer);
+ },[auto]);
  function edit(i:number,patch:Partial<Item>){
    void save({...data,items:data.items.map((x,j)=>i===j?{...x,...patch}:x)});
  }
@@ -61,9 +78,12 @@ export function Assistant({id,pt,transcript,notes,suggest}:{id:string;pt:boolean
    <p>{label("Usa o Ollama deste computador. Escolha um modelo local instalado.","Uses Ollama on this computer. Choose an installed local model.")}</p>
    <fieldset disabled={!loaded||busy} className="fields">
     <button onClick={exportMeeting}>{label("Exportar relatório HTML","Export HTML report")}</button>
-    <label>{label("Modelo","Model")}<input value={model} onChange={e=>setModel(e.target.value)}/></label>
+    <button onClick={()=>invoke<string[]>("assistant",{request:{listModels:true}}).then(setModels).catch(e=>setError(String(e)))}>{label("Listar modelos do Ollama","List Ollama models")}</button>
+    <datalist id={"models-"+id}>{models.map(m=><option key={m} value={m}/>)}</datalist>
+    <label>{label("Modelo","Model")}<input list={"models-"+id} value={model} onChange={e=>setModel(e.target.value)}/></label>
     <label>{label("Pauta","Agenda")}<textarea value={data.agenda} onChange={e=>setData({...data,agenda:e.target.value})} onBlur={()=>save(data)}/></label>
     <label>{label("Glossário","Glossary")}<input value={data.glossary} onChange={e=>setData({...data,glossary:e.target.value})} onBlur={()=>save(data)}/></label>
+    {!suggest&&<label><input type="checkbox" checked={auto} disabled={!model} onChange={e=>setAuto(e.target.checked)}/>{label("Coletar a cada minuto enquanto houver falas novas","Collect every minute when new speech is available")}</label>}
     <button disabled={!model||!transcript} onClick={()=>ask("")}>{label("Coletar tarefas, decisões e perguntas","Collect tasks, decisions and questions")}</button>
     {proposal&&suggest&&<button onClick={()=>suggest(proposal.title,proposal.tags.join(", "))}>{label("Usar sugestão","Use suggestion")} · {proposal.title} · {proposal.tags.join(", ")}</button>}
     {data.items.map((x,i)=>x.hidden?null:<div key={i}>
@@ -74,7 +94,10 @@ export function Assistant({id,pt,transcript,notes,suggest}:{id:string;pt:boolean
       <button onClick={()=>edit(i,{done:!x.done})}>{x.done?label("Reabrir","Reopen"):label("Resolver","Resolve")}</button>
       <button onClick={()=>edit(i,{hidden:true})}>{label("Descartar","Dismiss")}</button>
     </div>)}
-    {data.chat.map((x,i)=><div key={i}><b>{x.question}</b><p>{x.answer}</p><blockquote>{x.quote}</blockquote><small>{x.model}</small></div>)}
+    {data.chat.map((x,i)=><div key={i}><b>{x.question}</b><p>{x.answer}</p><blockquote>{x.quote}</blockquote><small>{x.model} · {x.source}</small></div>)}
+    <label><input type="checkbox" checked={history} onChange={e=>setHistory(e.target.checked)}/>{label("Consultar outras reuniões locais","Search other local meetings")}</label>
+    <button onClick={()=>invoke<[string,string][]>("documents").then(setDocs).catch(e=>setError(String(e)))}>{label("Selecionar documentos locais","Select local documents")}</button>
+    {!!docs.length&&<button onClick={()=>setDocs([])}>{label("Remover","Remove")} · {docs.map(d=>d[0]).join(", ")}</button>}
     <input placeholder={label("Pergunte sobre esta reunião","Ask about this meeting")} value={question} onChange={e=>setQuestion(e.target.value)}/>
     <button disabled={!model||!question.trim()||!transcript} onClick={()=>ask(question.trim())}>{label("Perguntar","Ask")}</button>
     {!!data.chat.length&&<button onClick={()=>save({...data,chat:[]})}>{label("Limpar conversa","Clear chat")}</button>}

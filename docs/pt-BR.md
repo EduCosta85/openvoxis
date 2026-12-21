@@ -1,9 +1,9 @@
 # OpenVoxis · Guia rápido
 
-Instale Git, Rust estável, Node.js 24, pnpm 11 e os [pré-requisitos do Tauri](https://v2.tauri.app/start/prerequisites/). Na raiz do projeto, rode `pnpm install --frozen-lockfile` e depois `pnpm desktop`.
+Instale Git, Rust estável, Node.js 24, pnpm 11 e os [pré-requisitos do Tauri](https://v2.tauri.app/start/prerequisites/). Na raiz, rode `pnpm install --frozen-lockfile` e depois `pnpm desktop`. Consulte o [README](../README.md) para configurar Python, Whisper multilíngue, identificação opcional de voz, FFmpeg e Ollama.
 
-Escolha Português, inicie uma simulação e encerre pelo botão. Abra o app novamente e confira a duração no histórico. Para testar a recuperação, saia do aplicativo durante outra simulação e abra novamente. A segunda sessão deve aparecer como interrompida.
+Selecione microfone e/ou sistema e clique em Gravar. Sem fontes selecionadas, o cronômetro funciona como simulador. Use o botão de marcação ou Control+Option+Command+M no Mac, Control+Alt+Shift+M no Windows. A captura de tela é manual. Os avisos experimentais do Teams dependem do título da janela e nunca iniciam a gravação sozinhos.
 
-Para gravar, marque microfone, áudio do sistema ou ambos. Sem seleção, o app mantém o modo de simulação. Em Detalhes, ouça cada faixa, edite título, notas e tags ou marque como favorita. A busca inclui a transcrição.
+No histórico, abra os detalhes para ouvir as trilhas, navegar pelas falas, salvar notas e consultar o assistente. Para importar uma sessão antiga selecione o arquivo *_transcript.json com as notas, os metadados e as trilhas M4A ao lado. O processo cria uma cópia nova a cada importação. Não transfere o banco biométrico nem as conversas antigas.
 
-As gravações permanecem no computador até a remoção manual. A captura ainda é experimental. Confira as permissões e teste os dispositivos antes de usar em reunião. A transcrição opcional exige o modelo local e as duas variáveis descritas no [README](../README.md).
+O áudio permanece local até confirmação de exclusão. O primeiro processamento completo sugere revisão em 30 dias. Apagar imagens mantém o texto reconhecido. Excluir uma reunião não exclui os perfis globais de voz. Os dados locais não são criptografados pelo aplicativo. Os resultados de IA exigem revisão humana. Consulte a [matriz de cobertura](coverage.md).

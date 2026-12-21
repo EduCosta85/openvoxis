@@ -106,3 +106,73 @@ fn escape(value: &str) -> String {
 fn reports_escape_untrusted_meetings() {
     assert_eq!(escape("<script>&"), "&lt;script&gt;&amp;")
 }
+
+#[tauri::command]
+pub async fn documents() -> Result<Vec<(String, String)>, String> {
+    let selection = rfd::AsyncFileDialog::new()
+        .add_filter("Markdown / Text", &["md", "txt"])
+        .pick_files()
+        .await
+        .unwrap_or_default();
+    let mut files = vec![];
+    for file in selection.into_iter().take(8) {
+        let p = file.path();
+        if p.is_symlink() || !p.is_file() || !p.extension().is_some_and(|e| e == "md" || e == "txt")
+        {
+            return Err("Expected regular .md or .txt file".into());
+        }
+        if p.metadata().map_err(|e| e.to_string())?.len() > 512 * 1024 {
+            return Err("Maximum size is 512 KiB per document".into());
+        }
+        files.push((
+            file.file_name(),
+            std::fs::read_to_string(p).map_err(|e| e.to_string())?,
+        ))
+    }
+    Ok(files)
+}
+#[tauri::command]
+pub fn references(
+    app: State<App>,
+    id: String,
+    question: String,
+) -> Result<Vec<(String, String)>, String> {
+    let words: Vec<String> = question
+        .split_whitespace()
+        .map(|s| {
+            s.trim_matches(|c: char| !c.is_alphanumeric())
+                .to_lowercase()
+        })
+        .filter(|s| s.chars().count() >= 4)
+        .collect();
+    let rows = app
+        .0
+        .lock()
+        .map_err(|_| "Storage unavailable")?
+        .list(app.1.now_ms())
+        .map_err(|e| e.to_string())?;
+    let mut ranked = vec![];
+    for row in rows.into_iter().filter(|r| r.id != id) {
+        let title = if row.title.is_empty() {
+            row.id.clone()
+        } else {
+            row.title
+        };
+        for line in row.transcript.lines() {
+            let normalized = line.to_lowercase();
+            let score = words
+                .iter()
+                .filter(|s| normalized.contains(s.as_str()))
+                .count();
+            if score > 0 {
+                ranked.push((
+                    score,
+                    title.clone(),
+                    line.chars().take(700).collect::<String>(),
+                ))
+            }
+        }
+    }
+    ranked.sort_by_key(|r| std::cmp::Reverse(r.0));
+    Ok(ranked.into_iter().take(8).map(|(_, a, b)| (a, b)).collect())
+}

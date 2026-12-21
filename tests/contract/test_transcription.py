@@ -21,3 +21,18 @@ class Transcription(unittest.TestCase):
         model.transcribe.return_value = ([], None)
         with self.assertRaises(ValueError):
             transcript(model, [Path("mic.wav")])
+
+    def test_only_long_concurrent_echo_is_removed(self):
+        from workers.transcription.transcribe import merge
+        text = "please send the final proposal"
+        result = list(merge([(0, "mic", "A", text), (0.4, "system", "B", text),
+                             (4, "mic", "A", text), (0, "mic", "A", "yes")]))
+        self.assertEqual(len(result), 3)
+        self.assertTrue(any("B:" in line for line in result))
+
+    def test_fixed_language_cannot_be_replaced_silently(self):
+        from workers.transcription.transcribe import language_for
+        model = Mock()
+        model.model.is_multilingual = False
+        with self.assertRaises(ValueError):
+            language_for(model, None, "pt")

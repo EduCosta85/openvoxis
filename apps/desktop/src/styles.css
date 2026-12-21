@@ -44,3 +44,4 @@ fieldset.fields {display:grid;min-width:0}
 .assistant summary {font-weight:650}
 .live {max-height:280px;overflow:auto;background:white;padding:16px}
 .call {margin:0 0 18px;font-size:14px}.call button {margin:10px 8px 0 0}
+.meter {display:flex;gap:10px;align-items:center;flex-wrap:wrap;margin-top:12px}.meter button{font-size:13px;padding:6px 10px}

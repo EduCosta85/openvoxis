@@ -2,9 +2,9 @@
 
 Local-first meeting intelligence for macOS and Windows.
 
-**Developer preview.** Choose the default microphone, system output or both and press Record. With neither selected, the timer runs in simulation mode. Expand a history entry for independent playback, title, notes, tags, favorites and offline transcription. Search across saved content.
+**Developer preview.** Choose a microphone, system output or both and press Record. With neither selected, the timer runs in simulation mode. Expand a history entry for independent playback, title, notes, tags, favorites and offline transcription. Search across saved content.
 
-Capture is experimental. Test your device and permissions before relying on it. This preview keeps local audio until manually removed. No screen capture, accounts or automatic uploads.
+Capture is experimental. Test your device and permissions before relying on it. Images are added only on request. Review audio deadlines before deleting media. No cloud account is required.
 
 [Português](docs/pt-BR.md) · [Architecture](docs/architecture.md) · [Contributing](CONTRIBUTING.md)
 
@@ -21,20 +21,29 @@ pnpm desktop
 
 The Tauri window provides the Rust session commands. Opening the Vite URL alone cannot access them. The application stores metadata in demo.sqlite and separate 48 kHz mono PCM files under meetings/<id>/ in the app data directory for io.github.educosta85.openvoxis. Quitting during capture marks the session interrupted on next launch. The WAV header is checkpointed about once per second. A crash can lose the latest unflushed audio.
 
-## Optional local transcription
+## Working with meetings
 
-Install the CPU worker with `uv sync --locked --all-packages --extra cpu`. Set OPENVOXIS_PYTHON to the absolute path of the virtual environment's Python executable and OPENVOXIS_MODEL to a local faster-whisper CTranslate2 model directory. Restart the app from that environment. The worker runs only on request, uses local files and never substitutes a model. Track labels indicate audio sources, not identified speakers.
+- Select sources, mute individual tracks, mark a moment and follow provisional text. The Teams reminder is opt-in and uses English and Portuguese window title heuristics. Always confirm recording yourself.
+- Import multiple media files or select a legacy Recorder *_transcript.json file. FFmpeg must be on PATH or set OPENVOXIS_FFMPEG to its executable. The importer looks for adjacent metadata, notes and M4A tracks. A new session is created on each import. Originals stay in place.
+- Review linked playback, timestamped text, notes, tags and favorites. Attach a PNG or select a screen region on macOS. OCR runs locally. Deleting images preserves recognized text.
+- Use the assistant on demand or once a minute during capture. Review quoted evidence before accepting suggestions. Ask questions, include selected text files or search previous local meetings. Export an HTML report.
 
-## Current limits
+## Optional workers
 
-No device hot swap, echo removal, drift compensation, automatic retention or automatic speaker recognition yet. The Windows and macOS CI jobs compile without accessing devices. See [hardware checks](docs/audio.md).
+Install a Python 3.13 environment with `uv sync --locked --all-packages --extra cpu`. Add `--extra voices` for speaker matching. Launch the desktop app from the configured environment.
 
-## Roadmap
+| Variable | Purpose |
+| --- | --- |
+| OPENVOXIS_PYTHON | Absolute path to the virtual environment's Python executable |
+| OPENVOXIS_MODEL | Absolute directory for a local faster-whisper CTranslate2 model. Use multilingual weights for Portuguese. |
+| OPENVOXIS_VOICES | Optional trusted directory containing speechbrain-ecapa and speechbrain-resnet, each with SpeechBrain hyperparameters and weights. Enable only with permission to retain voice profiles. |
+| OPENVOXIS_OLLAMA_PORT | Local Ollama port, default 11434. Choose a local generation model in the assistant. |
 
-1. Prove synchronized microphone and system audio on both platforms.
-2. Benchmark portable transcription and add speaker recognition.
-3. Build the meeting library, notes, screen timeline and assistant.
-4. Document connectors and validate installers on clean machines.
+Final processing runs on stop, import and reopening pending sessions. A failed attempt preserves the previous transcript. After three unsuccessful processing attempts use manual transcription. Voice matching requires agreement from both encoders when enabled. Without enrollment, labels represent input sources. Matching is approximate. Deleting a meeting does not erase the global speaker bank.
+
+The first complete transcription proposes a 30-day audio review. Expiration requires confirmation. Incomplete text protects media from expiration. Manual permanent deletion is separate. Meeting data lives locally in plaintext. Only use trusted model directories. The assistant passes selected context to your loopback Ollama service. Check its configuration before using sensitive content.
+
+[Feature coverage and gaps](docs/coverage.md) · [Hardware checks](docs/audio.md)
 
 ## License
 

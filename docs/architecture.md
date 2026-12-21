@@ -1,18 +1,17 @@
 # Architecture
 
-The desktop app composes four Rust crates. React renders snapshots returned by Tauri commands. Session IDs prevent a delayed stop from affecting a newer session.
+React renders snapshots from Tauri. Desktop commands compose Rust crates for session state, platform audio and SQLite persistence. A lock prevents a second instance from recovering an active session. A monotonic clock anchored to UTC aligns recordings. Each channel writes through a bounded queue. The live reader sees checkpointed WAV headers and emits revisions independently of final processing.
 
-| Module | Current responsibility |
+| Module | Responsibility |
 | --- | --- |
-| apps/desktop | React UI, English and Brazilian Portuguese, Tauri commands and single-instance storage lock |
-| crates/meeting-core | Session data, status and clock abstraction |
-| crates/platform | Monotonic demo clock anchored to Unix time |
-| crates/storage | SQLite transactions, one active simulation and startup recovery |
-| crates/worker-host | Standalone v1 ready message validator, exercised by tests |
-| contracts/v1 | JSON Schema shared with the Python test suite |
+| apps/desktop | UI in English and Brazilian Portuguese, lifecycle, file dialogs, worker supervision |
+| crates/meeting-core | Shared session and clock types |
+| crates/platform | CPAL capture, recovery, metering, sample conversion and WAV checkpoints |
+| crates/storage | Sessions, queue, notes, assistant state, voice profiles and atomic text replacement |
+| crates/worker-host and contracts/v1 | Experimental handshake fixtures, separate from the current process launchers |
+| native | Apple Vision and Windows OCR |
+| workers/transcription | Live and final offline inference |
+| workers/speakers | Optional dual-model embeddings and matching |
+| workers/assistant | Local JSON generation and evidence verification |
 
-## Boundaries for future work
-
-Add packages with their first implementation and tests. Keep Swift Core Audio and Rust WASAPI adapters under native/macos and native/windows. Audio storage must continue when inference stalls. Capture, final processing and assistant lifecycles must be independent. Preserve the last valid transcript on failure.
-
-Workers under workers/ will use versioned JSON Lines over standard I/O. Keep binary media out of UI messages. Require explicit user choice for remote inference. Connectors under connectors/ should expose scoped read-only search and retrieval. Start with a synthetic Markdown example. Never ship private service addresses, credentials or meeting fixtures.
+For a new source, add a scoped read-only command returning a display label and bounded text. Follow the document picker in meeting.rs. Only send selected excerpts to the configured model. Add tests for denied access and absent evidence. Keep devices and network services out of required unit tests. Never commit meeting data, models or machine paths.

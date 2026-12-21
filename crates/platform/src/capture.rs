@@ -7,7 +7,7 @@ use hound::{WavSpec, WavWriter};
 use std::{
     path::Path,
     sync::{
-        atomic::{AtomicU32, Ordering},
+        atomic::{AtomicBool, AtomicU32, Ordering},
         mpsc::sync_channel,
         Arc,
     },
@@ -16,24 +16,29 @@ use std::{
 };
 
 const RATE: u32 = 48000;
-type Block = (u64, Vec<f32>);
+type Block = (u64, u32, Vec<f32>);
 type Result<T> = std::result::Result<T, String>;
 fn err(e: impl std::fmt::Display) -> String {
     e.to_string()
 }
 
 struct Track {
-    stream: cpal::Stream,
+    stream: Option<cpal::Stream>,
+    output: bool,
+    muted: Arc<AtomicBool>,
+    sender: std::sync::mpsc::SyncSender<Block>,
+    retry: Instant,
+    problem: Option<String>,
     writer: JoinHandle<Result<()>>,
     peak: Arc<AtomicU32>,
     errors: std::sync::mpsc::Receiver<String>,
 }
-pub struct Capture(Vec<Track>);
+pub struct Capture(Vec<Track>, Instant, Option<String>);
 impl Capture {
     pub fn open(dir: &Path, mic: bool, system: bool, input: Option<&str>) -> Result<Self> {
         std::fs::create_dir_all(dir).map_err(err)?;
         let start = Instant::now();
-        let mut tracks = Self(Vec::new());
+        let mut tracks = Self(Vec::new(), start, input.map(str::to_owned));
         for (enabled, output, name) in [(mic, false, "mic.wav"), (system, true, "system.wav")] {
             if enabled {
                 tracks.0.push(
@@ -44,19 +49,52 @@ impl Capture {
         }
         Ok(tracks)
     }
-    pub fn levels(&self) -> Result<Vec<u32>> {
+    pub fn mute(&self, index: usize, value: bool) -> Result<()> {
         self.0
-            .iter()
-            .map(|t| {
-                if let Ok(e) = t.errors.try_recv() {
-                    return Err(e);
+            .get(index)
+            .ok_or("Unknown input")?
+            .muted
+            .store(value, Ordering::Relaxed);
+        Ok(())
+    }
+    pub fn levels(&mut self) -> Result<Vec<(u32, bool, Option<String>)>> {
+        let mut stats = Vec::new();
+        for t in &mut self.0 {
+            if t.writer.is_finished() {
+                return Err("Audio writer stopped".into());
+            }
+            if let Ok(e) = t.errors.try_recv() {
+                t.problem = Some(e);
+                t.stream = None;
+                t.retry = Instant::now() + std::time::Duration::from_secs(2);
+            }
+            if t.stream.is_none() && Instant::now() >= t.retry {
+                match connect(
+                    t.output,
+                    self.1,
+                    self.2.as_deref(),
+                    t.sender.clone(),
+                    t.muted.clone(),
+                    t.peak.clone(),
+                ) {
+                    Ok((stream, errors)) => {
+                        t.stream = Some(stream);
+                        t.errors = errors;
+                        t.problem = None;
+                    }
+                    Err(e) => {
+                        t.problem = Some(e);
+                        t.retry = Instant::now() + std::time::Duration::from_secs(5);
+                    }
                 }
-                if t.writer.is_finished() {
-                    return Err("Audio writer stopped".into());
-                }
-                Ok(t.peak.swap(0, Ordering::Relaxed))
-            })
-            .collect()
+            }
+            stats.push((
+                t.peak.swap(0, Ordering::Relaxed),
+                t.muted.load(Ordering::Relaxed),
+                t.problem.clone(),
+            ));
+        }
+        Ok(stats)
     }
     pub fn close(&mut self) -> Result<()> {
         let writers: Vec<_> = self
@@ -64,6 +102,7 @@ impl Capture {
             .drain(..)
             .map(|t| {
                 drop(t.stream);
+                drop(t.sender);
                 (t.writer, t.errors)
             })
             .collect();
@@ -88,6 +127,48 @@ impl Drop for Capture {
 }
 
 fn track(path: &Path, output: bool, start: Instant, input: Option<&str>) -> Result<Track> {
+    let (sender, rx) = sync_channel::<Block>(128);
+    let muted = Arc::new(AtomicBool::new(false));
+    let peak = Arc::new(AtomicU32::new(0));
+    let (stream, errors) = connect(
+        output,
+        start,
+        input,
+        sender.clone(),
+        muted.clone(),
+        peak.clone(),
+    )?;
+    let wav = WavWriter::create(
+        path,
+        WavSpec {
+            channels: 1,
+            sample_rate: RATE,
+            bits_per_sample: 16,
+            sample_format: hound::SampleFormat::Int,
+        },
+    )
+    .map_err(err)?;
+    let writer = thread::spawn(move || write(wav, rx));
+    Ok(Track {
+        stream: Some(stream),
+        output,
+        muted,
+        sender,
+        retry: start,
+        problem: None,
+        writer,
+        peak,
+        errors,
+    })
+}
+fn connect(
+    output: bool,
+    start: Instant,
+    input: Option<&str>,
+    tx: std::sync::mpsc::SyncSender<Block>,
+    muted: Arc<AtomicBool>,
+    peak: Arc<AtomicU32>,
+) -> Result<(cpal::Stream, std::sync::mpsc::Receiver<String>)> {
     let host = cpal::default_host();
     let device = if output {
         host.default_output_device()
@@ -122,10 +203,10 @@ fn track(path: &Path, output: bool, start: Instant, input: Option<&str>) -> Resu
     ) {
         return Err(format!("Unsupported audio format {fmt:?}"));
     }
-    let (tx, rx) = sync_channel::<Block>(128);
+
     let (report, errors) = sync_channel(1);
     let overflow = report.clone();
-    let peak = Arc::new(AtomicU32::new(0));
+
     let meter = peak.clone();
     let stream = device
         .build_input_stream_raw(
@@ -133,7 +214,7 @@ fn track(path: &Path, output: bool, start: Instant, input: Option<&str>) -> Resu
             fmt,
             move |data, _| {
                 let at = (start.elapsed().as_secs_f64() * RATE as f64) as u64;
-                let mono: Vec<f32> = data
+                let mut mono: Vec<f32> = data
                     .bytes()
                     .chunks_exact(fmt.sample_size() * channels)
                     .map(|frame| {
@@ -156,11 +237,14 @@ fn track(path: &Path, output: bool, start: Instant, input: Option<&str>) -> Resu
                             / channels as f32
                     })
                     .collect();
+                if muted.load(Ordering::Relaxed) {
+                    mono.fill(0.)
+                }
                 meter.fetch_max(
                     (mono.iter().fold(0f32, |v, x| v.max(x.abs())) * 100.) as u32,
                     Ordering::Relaxed,
                 );
-                if tx.try_send((at, mono)).is_err() {
+                if tx.try_send((at, rate, mono)).is_err() {
                     let _ = overflow.try_send("Audio queue overflow".into());
                 }
             },
@@ -170,35 +254,23 @@ fn track(path: &Path, output: bool, start: Instant, input: Option<&str>) -> Resu
             None,
         )
         .map_err(err)?;
-    let wav = WavWriter::create(
-        path,
-        WavSpec {
-            channels: 1,
-            sample_rate: RATE,
-            bits_per_sample: 16,
-            sample_format: hound::SampleFormat::Int,
-        },
-    )
-    .map_err(err)?;
     stream.play().map_err(err)?;
-    let writer = thread::spawn(move || write(wav, rate, rx));
-    Ok(Track {
-        stream,
-        writer,
-        peak,
-        errors,
-    })
+    Ok((stream, errors))
 }
 
 fn write<W: std::io::Write + std::io::Seek>(
     mut wav: WavWriter<W>,
-    rate: u32,
     blocks: impl IntoIterator<Item = Block>,
 ) -> Result<()> {
     let mut cursor = 0u64;
     let mut phase = 0u64;
     let mut checkpoint = 0;
-    for (at, pcm) in blocks {
+    let mut previous = 0;
+    for (at, rate, pcm) in blocks {
+        if rate != previous {
+            phase = 0;
+            previous = rate;
+        }
         let begin = at.saturating_sub(pcm.len() as u64 * RATE as u64 / rate as u64);
         if cursor == 0 || begin > cursor + RATE as u64 / 10 {
             while cursor < begin {
@@ -236,7 +308,7 @@ fn preserves_offset_and_gap_at_bluetooth_rate() {
         },
     )
     .unwrap();
-    write(wav, 16000, [(4803, vec![1.]), (14403, vec![-1.])]).unwrap();
+    write(wav, [(4803, 16000, vec![1.]), (14403, 48000, vec![-1.; 3])]).unwrap();
     buffer.set_position(0);
     let samples = hound::WavReader::new(buffer)
         .unwrap()
