@@ -20,6 +20,7 @@ export function speechOptions(){
   const percent=Number(localStorage.getItem("voice-minimum")||55);
   const gap=Number(localStorage.getItem("vad-ms")||2000);
   return {
+    micCopy:localStorage.getItem("mic-copy")==="true",
     screenCase:localStorage.getItem("screen-case")==="true",
     liveVoices:localStorage.getItem("live-voices")==="true",
     echo:localStorage.getItem("filter-echo")!=="false",

@@ -120,7 +120,7 @@ fn sessions(
 fn levels(
     handle: tauri::AppHandle,
     app: State<App>,
-) -> Result<Vec<(u32, bool, Option<String>)>, String> {
+) -> Result<Vec<(u32, bool, Option<String>, bool)>, String> {
     let mut active = app.2.lock().map_err(|_| "Audio unavailable")?;
     if let Some((_, capture)) = active.as_mut() {
         match capture.levels() {
@@ -239,6 +239,7 @@ fn main() {
             levels,
             mute,
             switch_input,
+            add_source,
             diagnostics,
             models::configure_model,
             resources,
@@ -857,4 +858,34 @@ fn configured_sources() -> serde_json::Value {
         });
     serde_json::json!({"mcp":port("OPENVOXIS_MCP_PORT"),"sections":port("OPENVOXIS_SECTIONS_PORT"),
         "cards":stdio,"documents":stdio,"events":stdio})
+}
+
+#[tauri::command]
+fn add_source(
+    app: State<App>,
+    id: String,
+    system: bool,
+    input: Option<String>,
+) -> Result<(), String> {
+    let db = app.0.lock().map_err(|_| "Storage unavailable")?;
+    let mut active = app.2.lock().map_err(|_| "Audio unavailable")?;
+    let (_, capture) = active
+        .as_mut()
+        .filter(|(current, _)| current == &id)
+        .ok_or("Recording ended")?;
+    let previous = db.get(&id, "expected_tracks").map_err(|e| e.to_string())?;
+    if !matches!(
+        (previous.as_str(), system),
+        ("mic", true) | ("system", false)
+    ) {
+        return Err("Track already enabled".into());
+    }
+    db.put(&id, "expected_tracks", "both")
+        .map_err(|e| e.to_string())?;
+    if let Err(e) = capture.add_source(&app.3.join(&id), system, input.as_deref()) {
+        db.put(&id, "expected_tracks", &previous)
+            .map_err(|e| e.to_string())?;
+        return Err(e);
+    }
+    Ok(())
 }

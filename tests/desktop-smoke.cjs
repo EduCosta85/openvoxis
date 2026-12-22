@@ -14,7 +14,7 @@ Object.defineProperty(w.navigator,"language",{value:"en-US"});
 const broken=process.argv.includes("--broken");
 const doc=w.document;
 const speaker="voice-"+"a".repeat(32);
-let speakerName="Sam";
+let speakerName="Sam",added=false;
 let counter=0;
 w.navigator.clipboard={writeText:async v=>{copied=v}};
 w.__TAURI_INTERNALS__={convertFileSrc:path=>"file://"+path,transformCallback:()=>++counter,invoke:async(cmd,a={})=>{
@@ -40,6 +40,8 @@ w.__TAURI_INTERNALS__={convertFileSrc:path=>"file://"+path,transformCallback:()=
     }
     if(a.action==="stop")row={...row,status:"completed",duration_ms:62000,transcript:"[00:00] "+speaker+": Hello\n[00:03] "+speaker+": Welcome\n[00:08] Lee: Thanks"};
     return row?[row]:[];
+  case "add_source":
+    assert.equal(a.id,row.id);assert.equal(a.system,true);added=true;return;
   case "tracks":return row.status==="running"?["mic.wav"]:[];
   case "extra":if(a.value!==undefined)extras[a.key]=a.value;return extras[a.key]||"";
   case "live_text":return [[],""];
@@ -68,6 +70,9 @@ async function run(){
  await input(find("label","Agenda,").querySelector("textarea"),"First\nSecond");
  await input(find("label","Planned minutes").querySelector("input"),"5");
  await click([...doc.querySelectorAll("button")].find(b=>b.textContent==="Record"));
+ await click(find("button","Add system audio"));
+ assert.equal(added,true);
+ assert.equal(find("button","Add system audio"),undefined);
  assert.equal(plan.minutes,5);assert.equal(plan.agenda,"First\nSecond");
  assert.match(doc.body.textContent,/2 topics remaining/);
  await click(find("summary","Assistant and chat"));

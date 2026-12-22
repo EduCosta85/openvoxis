@@ -19,9 +19,10 @@ export function SpeechSettings({pt,disabled}:{pt:boolean;disabled:boolean}){
         <input type="range" min="40" max="95" value={options.minimum} onChange={e=>save("voice-minimum",e.target.value)}/>
       </label>
       <p>{label("Valores menores podem unir pessoas diferentes. Valores maiores podem criar perfis repetidos.","Lower values may merge different people. Higher values may create duplicate profiles.")}</p>
+      <label><input type="checkbox" checked={options.micCopy} onChange={e=>save("mic-copy",String(e.target.checked))}/>{label("Poupar transcrição ao vivo quando o microfone só repetir o áudio do sistema","Skip live microphone decoding when it only repeats system audio")}</label>
       <label><input type="checkbox" checked={options.echo} onChange={e=>save("filter-echo",String(e.target.checked))}/>{label("Remover frases duplicadas simultâneas do microfone","Remove simultaneous duplicate microphone phrases")}</label>
       <label><input type="checkbox" checked={options.screenCase} onChange={e=>save("screen-case",String(e.target.checked))}/>{label("Ajustar maiúsculas e minúsculas na transcrição final usando o glossário e o texto das telas recentes","Match final transcript capitalization to the glossary and recent screen text")}</label>
-      <button onClick={()=>{for(const k of ["screen-case","live-voices","filter-echo","voice-minimum","vad-ms"])localStorage.removeItem(k);setOptions(speechOptions())}}>{label("Restaurar padrões","Restore defaults")}</button>
+      <button onClick={()=>{for(const k of ["mic-copy","screen-case","live-voices","filter-echo","voice-minimum","vad-ms"])localStorage.removeItem(k);setOptions(speechOptions())}}>{label("Restaurar padrões","Restore defaults")}</button>
     </fieldset>
   </details>
 }

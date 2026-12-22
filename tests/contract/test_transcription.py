@@ -99,3 +99,24 @@ class Transcription(unittest.TestCase):
         self.assertEqual(voices.label.call_args_list[0].args, (Path("mic.wav"),0,5.9))
         self.assertEqual(result.splitlines(), ["[00:00] A: Please update the report.",
                          "[00:06] B: Yes.", "[00:14] A: And the", "[00:19] C: timeline"])
+
+    def test_live_worker_can_discover_a_second_track(self):
+        import tempfile
+        from unittest.mock import patch
+        from workers.transcription.live import follow
+        with tempfile.TemporaryDirectory() as tmp:
+            mic, system = Path(tmp)/"mic.wav", Path(tmp)/"system.wav"
+            mic.touch()
+            done = Mock()
+            done.is_set.side_effect = [False, False, True]
+            done.wait.side_effect = lambda _: system.touch()
+            read = []
+            def window(path, start):
+                read.append((path.stem, start))
+                return 168000, object()
+            model = Mock()
+            model.transcribe.return_value = ([], None)
+            with patch("workers.transcription.live.window", window), patch("builtins.print"):
+                follow(model, [mic], "en", done)
+            self.assertEqual(read, [("mic",0),("mic",0),("system",0)])
+            self.assertEqual(model.transcribe.call_count,2)

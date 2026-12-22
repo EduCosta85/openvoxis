@@ -27,3 +27,7 @@ The writer compares block onset with the shared monotonic clock, ignores 15 ms o
 With the CPU and voices extras installed, prepare six consented or synthetic mono PCM16 WAV files at 48 kHz. Name them `0-0.wav`, `1-0.wav`, `2-0.wav`, `0-1.wav`, `1-1.wav` and `2-1.wav`. The first number identifies the speaker and the second identifies the take. Use different sentences for each take, each lasting 5 to 11 seconds. Keep clips outside source control.
 
 Run `python tests/voice_replay.py CLIPS_DIR WHISPER_DIR VOICE_MODELS_DIR` with Portuguese speech or add `--language en` for English. The test mixes two tracks with overlapping speech, passes the first meeting's profile vectors to the second and checks the number and order of identities. It never reads the desktop voice library. This small regression does not establish accuracy for a shared microphone, acoustic echo or a population of real participants.
+
+## Optional microphone copy check
+
+The live worker prioritizes the system track when the copy check is enabled. It waits at most 0.8 seconds between checks for a matching system buffer before choosing normal decoding. The system interval must have yielded words. The check compares the entire aligned buffer after a single gain adjustment and falls back to decoding if the residual exceeds the peak or relative energy limits. Time-shifted, reverberant and overlapping audio will generally still be decoded. This deliberately favors preserving speech. Neither the native writers nor final transcription skip audio based on this decision.

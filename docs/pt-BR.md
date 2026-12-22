@@ -104,3 +104,9 @@ O texto ao vivo usa trechos de pelo menos 3,5 segundos e uma janela de até 17,5
 Se uma trilha contiver fala sem idioma confiável, a transcrição anterior permanece. Em Detalhes e anotações, selecione o idioma desta tentativa e transcreva novamente. Isso não muda o padrão da reunião. Em Diagnóstico local, o atraso de cada canal representa o áudio acumulado entre a leitura da janela e o fim do processamento. O traço indica uma medição indisponível.
 
 Para nomear uma voz identificada, use **Nomear locutor** ao lado da fala. Salvar altera o nome do perfil em todas as reuniões. Rótulos de canal como mic e system não são perfis de voz.
+
+### Alterar as fontes na gravação
+
+Se começou com uma única fonte, use **Adicionar áudio do sistema** ou **Adicionar microfone padrão**. O início da segunda trilha recebe silêncio até o primeiro bloco capturado para preservar os horários. É possível silenciar e reativar cada trilha. O dispositivo pode continuar aberto enquanto a trilha está silenciada.
+
+A opção de poupar a transcrição de cópias fica desligada por padrão. Quando ligada, compara o áudio do microfone com um intervalo do sistema já transcrito. Só evita o processamento ao vivo se os sinais coincidirem após ajuste de volume. Na dúvida, processa os dois. A gravação original e a transcrição final continuam usando ambas as trilhas. Essa opção é independente da redução de eco do macOS e da remoção de frases duplicadas.

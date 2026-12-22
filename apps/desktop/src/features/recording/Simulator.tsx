@@ -47,7 +47,7 @@ export function Simulator() {
   },[mic]);
 
   const [system,setSystem] = useState(false);
-  type Meter=[number,boolean,string|null];
+  type Meter=[number,boolean,string|null,boolean];
   const [levels,setLevels] = useState<Meter[]>([]);
   const [metrics,setMetrics]=useState(false);
   const [zone,setZone]=useState(localStorage.getItem("zone")||"");
@@ -68,6 +68,16 @@ export function Simulator() {
   const [tick, setTick] = useState(0);
   const active = rows.find(row => row.status === "running");
   const [switching,setSwitching]=useState(false);
+  async function addSource(output:boolean){
+    if(!active||switching)return;
+    setSwitching(true);
+    try{
+      await invoke("add_source",{id:active.id,system:output,input:""});
+      if(output)setSystem(true);
+      else{setInput("");setAcoustic(false);setMic(true)}
+    }catch(e){setWarning(String(e))}
+    finally{setSwitching(false)}
+  }
   async function chooseInput(next:string){
     setSwitching(true);
     try{
@@ -284,8 +294,11 @@ export function Simulator() {
           {input&&!devices.some(([id])=>id===input)&&<option value={input}>{active?(pt?"Ausente · confira o medidor":"Missing · check meter"):(pt?"Ausente · usando padrão":"Missing · using default")}</option>}
         </select>}
       <p>{real ? pt ? "As trilhas ficam neste computador. Revise o prazo após a transcrição." : "Tracks stay on this computer. Review the deadline after transcription." : t.detail}</p>
-      {active&&levels.map(([v,muted,problem],i)=><div className="meter" key={i}>
-         <span>{mic&&i===0?"Mic":pt?"Sistema":"System"}</span><meter value={v} max={100}/>
+      {active&&real&&(!mic||!system)&&<button disabled={switching||busy} onClick={()=>void addSource(!system)}>
+        {mic?(pt?"Adicionar áudio do sistema":"Add system audio"):(pt?"Adicionar microfone padrão":"Add default microphone")}
+      </button>}
+      {active&&levels.map(([v,muted,problem,output],i)=><div className="meter" key={i}>
+         <span>{!output?"Mic":pt?"Sistema":"System"}</span><meter value={v} max={100}/>
          <button onClick={()=>invoke("mute",{id:active.id,index:i,value:!muted}).catch(e=>setWarning(String(e)))}>{muted?pt?"Reativar":"Unmute":pt?"Silenciar":"Mute"}</button>
          {problem&&<p role="alert">{pt?"Reconectando":"Reconnecting"} · {problem}</p>}
       </div>)}

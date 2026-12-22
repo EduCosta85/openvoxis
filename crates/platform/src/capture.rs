@@ -67,6 +67,21 @@ impl Capture {
         validate_start(tracks.0.iter().map(|t| t.problem.as_deref()))?;
         Ok(tracks)
     }
+    pub fn add_source(&mut self, dir: &Path, system: bool, input: Option<&str>) -> Result<()> {
+        if self.0.iter().any(|t| t.output == system) {
+            return Err("Track already enabled".into());
+        }
+        let path = dir.join(if system { "system.wav" } else { "mic.wav" });
+        if dir.is_symlink() || path.try_exists().map_err(err)? || path.is_symlink() {
+            return Err("Cannot replace a track".into());
+        }
+        let added = track(&path, system, self.1, input, false)?;
+        if !system {
+            self.2 = input.map(str::to_owned);
+        }
+        self.0.push(added);
+        Ok(())
+    }
     pub fn switch_input(&mut self, input: &str) -> Result<()> {
         let t = self
             .0
@@ -104,7 +119,7 @@ impl Capture {
             .store(value, Ordering::Relaxed);
         Ok(())
     }
-    pub fn levels(&mut self) -> Result<Vec<(u32, bool, Option<String>)>> {
+    pub fn levels(&mut self) -> Result<Vec<(u32, bool, Option<String>, bool)>> {
         let mut stats = Vec::new();
         for t in &mut self.0 {
             if t.writer.is_finished() {
@@ -141,6 +156,7 @@ impl Capture {
                 t.peak.swap(0, Ordering::Relaxed),
                 t.muted.load(Ordering::Relaxed),
                 t.problem.clone(),
+                t.output,
             ));
         }
         Ok(stats)

@@ -69,6 +69,10 @@ impl Live {
         let model = models::resolve(root, true)?;
         let mut cmd = Command::new(python);
         speech_settings(&mut cmd, options);
+        cmd.env(
+            "OPENVOXIS_MIC_COPY",
+            if options["micCopy"] == true { "1" } else { "0" },
+        );
         let mut bank = serde_json::Map::new();
         if options["liveVoices"] == true {
             cmd.env("OPENVOXIS_LIVE_VOICES", "1")
