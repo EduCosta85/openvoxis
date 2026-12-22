@@ -1,4 +1,5 @@
 #![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
+mod jobs;
 mod live;
 mod media;
 mod meeting;
@@ -204,6 +205,7 @@ fn main() {
             voice_bank,
             voice_example,
             assistant,
+            jobs::cancel_assistant,
             inputs,
             live::live_text,
             screen::add_screen,
@@ -424,6 +426,7 @@ async fn assistant(
 ) -> Result<serde_json::Value, String> {
     use std::io::Write;
     use std::process::{Command, Stdio};
+    let job = jobs::Job::register(request["job"].as_str())?;
     request
         .as_object_mut()
         .ok_or("Invalid request")?
@@ -442,6 +445,7 @@ async fn assistant(
     }
     let python = models::python(app.3.parent().ok_or("Missing data directory")?)?;
     tauri::async_runtime::spawn_blocking(move || {
+        job.check()?;
         let mut child = Command::new(python)
             .args([
                 "-I",
@@ -457,13 +461,17 @@ async fn assistant(
             .stderr(Stdio::piped())
             .spawn()
             .map_err(|e| e.to_string())?;
-        child
+        if let Err(e) = child
             .stdin
             .take()
             .unwrap()
             .write_all(request.to_string().as_bytes())
-            .map_err(|e| e.to_string())?;
-        let output = child.wait_with_output().map_err(|e| e.to_string())?;
+        {
+            let _ = child.kill();
+            let _ = child.wait();
+            return Err(e.to_string());
+        }
+        let output = job.wait(child)?;
         if !output.status.success() {
             return Err(String::from_utf8_lossy(&output.stderr)
                 .lines()

@@ -1,3 +1,4 @@
+import {collect,type Batch} from "./collection";
 import {invoke} from "@tauri-apps/api/core";
 import {useEffect,useState,useRef} from "react";
 
@@ -15,12 +16,18 @@ export function Assistant({id,pt,transcript,notes,suggest}:{id:string;pt:boolean
  const [mcp,setMcp]=useState(false);
  const [status,setStatus]=useState("");
  const active=useRef(0);
+ const job=useRef("");
+ function cancel(){
+   const key=job.current;
+   job.current="";
+   if(key)void invoke("cancel_assistant",{key}).catch(e=>setError(String(e)));
+ }
  const [history,setHistory]=useState(false);
  const [models,setModels]=useState<string[]>([]);
  const [docs,setDocs]=useState<[string,string][]>([]);
  const [auto,setAuto]=useState(false);
  const attempted=useRef(false);
- const last=useRef("");
+ const batch=useRef<Batch|undefined>(undefined);
  const [question,setQuestion]=useState("");
  const [busy,setBusy]=useState(false);
  const [error,setError]=useState("");
@@ -28,7 +35,7 @@ export function Assistant({id,pt,transcript,notes,suggest}:{id:string;pt:boolean
  const label=(a:string,b:string)=>pt?a:b;
  useEffect(()=>{
    const session=++active.current;
-   attempted.current=false;last.current="";
+   attempted.current=false;batch.current=undefined;
    setLoaded(false);setData(initial);setDocs([]);setMcp(false);setGit(false);setHistory(false);
    setStatus("");setQuestion("");setProposal(undefined);setAuto(false);setBusy(false);
    invoke<string>("extra",{id,key:"assistant"}).then(s=>{
@@ -43,7 +50,7 @@ export function Assistant({id,pt,transcript,notes,suggest}:{id:string;pt:boolean
      }
      setLoaded(true);
    }).catch(e=>setError(String(e)));
-   return ()=>{active.current++};
+   return ()=>{active.current++;cancel()};
  },[id]);
  async function save(next:Saved){
    setData(next);
@@ -51,15 +58,19 @@ export function Assistant({id,pt,transcript,notes,suggest}:{id:string;pt:boolean
    catch(e){setError(String(e))}
  }
  async function ask(q:string){
+   if(job.current)return;
    const session=active.current;
+   const key=crypto.randomUUID();
+   job.current=key;
    setBusy(true);setError("");setStatus("");
    try{
      localStorage.setItem("ollama",model);
      const screens=JSON.parse(await invoke<string>("extra",{id,key:"screens"})||"[]")
        .map((f:{at:number;text:string;description?:string})=>[f.at,f.text,f.description||""]);
      const sources=q&&history?await invoke<[string,string][]>("references",{id,question:q}):[];
-     const response=await invoke<Result>("assistant",{request:{model,git:!!q&&git,mcp:!!q&&mcp,sources:[...sources,...docs],question:q,transcript,notes,screens,language:pt?"Portuguese":"English",agenda:data.agenda,glossary:data.glossary}});
-     if(active.current!==session)return;
+     if(job.current!==key)return;
+     const response=await invoke<Result>("assistant",{request:{job:key,model,git:!!q&&git,mcp:!!q&&mcp,sources:[...sources,...docs],question:q,transcript,notes,screens,language:pt?"Portuguese":"English",agenda:data.agenda,glossary:data.glossary}});
+     if(active.current!==session||job.current!==key)return;
      if(q){
        setGit(false);setMcp(false);
        setStatus([...Object.entries(response.counts||{}).map(([k,n])=>k+" · "+n),
@@ -73,8 +84,11 @@ export function Assistant({id,pt,transcript,notes,suggest}:{id:string;pt:boolean
        const seen=new Set(data.items.map(key));
        await save({...data,reviewModel:suggest?undefined:data.reviewModel,items:[...data.items,...response.items.filter(x=>{if(seen.has(key(x)))return false;seen.add(key(x));return true})]});
      }
-   }catch(e){if(active.current===session)setError(String(e))}
-   finally{if(active.current===session)setBusy(false)}
+   }catch(e){if(active.current===session)setError(job.current===key?String(e):label("Interrompido","Stopped"))}
+   finally{
+     if(job.current===key)job.current="";
+     if(active.current===session)setBusy(false)
+   }
  }
  useEffect(()=>{
    if(!suggest||!loaded||busy||!transcript.trim()||!data.reviewModel||attempted.current)return;
@@ -83,13 +97,19 @@ export function Assistant({id,pt,transcript,notes,suggest}:{id:string;pt:boolean
  },[loaded,busy,transcript,data.reviewModel,suggest]);
  const pulse=useRef(()=>{});
  pulse.current=()=>{
-   if(!auto||busy||!loaded||!model||!transcript||transcript===last.current)return;
-   last.current=transcript;
+   if(!auto||!loaded||!model)return;
+   const now=performance.now();
+   const next=collect(batch.current,transcript,now);
+   batch.current=next;
+   if(busy||job.current||!next.due)return;
+   batch.current={...next,previous:transcript,since:now,due:false};
    void ask("");
  };
  useEffect(()=>{
+   batch.current=undefined;
    if(!auto)return;
-   const timer=setInterval(()=>pulse.current(),60000);
+   pulse.current();
+   const timer=setInterval(()=>pulse.current(),5000);
    return ()=>clearInterval(timer);
  },[auto]);
  function edit(i:number,patch:Partial<Item>){
@@ -116,7 +136,7 @@ export function Assistant({id,pt,transcript,notes,suggest}:{id:string;pt:boolean
       const enabled=e.target.checked;
       setAuto(enabled);
       void save({...data,reviewModel:enabled?model:undefined});
-    }}/>{label("Coletar novas falas a cada minuto e revisar ao abrir a transcrição final","Collect new speech every minute and review on opening the final transcript")}</label>}
+    }}/>{label("Coletar novas falas a cada 30–90 segundos e revisar ao abrir a transcrição final","Collect new speech every 30–90 seconds and review on opening the final transcript")}</label>}
     {suggest&&data.reviewModel&&<button onClick={()=>save({...data,reviewModel:undefined})}>{label("Desativar revisão pendente","Disable pending review")}</button>}
     <button disabled={!model||!transcript} onClick={()=>ask("")}>{label("Coletar tarefas, decisões e perguntas","Collect tasks, decisions and questions")}</button>
     {proposal&&suggest&&<button onClick={()=>suggest(proposal.title,proposal.tags.join(", "))}>{label("Usar sugestão","Use suggestion")} · {proposal.title} · {proposal.tags.join(", ")}</button>}
@@ -140,6 +160,7 @@ export function Assistant({id,pt,transcript,notes,suggest}:{id:string;pt:boolean
     <button disabled={!model||!question.trim()||!transcript} onClick={()=>ask(question.trim())}>{label("Perguntar","Ask")}</button>
     {!!data.chat.length&&<button onClick={()=>save({...data,chat:[]})}>{label("Limpar conversa","Clear chat")}</button>}
    </fieldset>
+   {busy&&<button onClick={cancel}>{label("Interromper assistente","Stop assistant")}</button>}
    <p role="status">{busy?"…":error}</p>
  </details>
 }

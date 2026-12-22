@@ -14,3 +14,15 @@ test("screens and notes share playback time without replacing speech",()=>{
   assert.equal(currentSpeech(rows,5),0);
   assert.equal(currentSpeech(rows,7),4);
 });
+
+import {collect} from "../apps/desktop/src/features/recording/collection.ts";
+test("live collection waits for a pause or a speaker change and bounds delay",()=>{
+  const line="[00:02] mic: hi";
+  const first=collect(undefined,line,0);
+  assert.equal(collect(first,line,29000).due,false);
+  assert.equal(collect(first,line,30000).due,true);
+  assert.equal(collect(first,line+"\n[00:30] system: hi",30000).due,true);
+  assert.equal(collect(first,line+" there",30000).due,false);
+  assert.equal(collect(first,line+" there",90000).due,true);
+  assert.equal(collect({...first,previous:line},line,90000).due,false);
+});

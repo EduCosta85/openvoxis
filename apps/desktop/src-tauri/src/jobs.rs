@@ -1,0 +1,126 @@
+use std::{
+    collections::HashMap,
+    io::Read,
+    process::{Child, Output},
+    sync::{
+        atomic::{AtomicBool, Ordering},
+        Arc, LazyLock, Mutex,
+    },
+    time::{Duration, Instant},
+};
+
+static PENDING: LazyLock<Mutex<HashMap<String, Arc<AtomicBool>>>> = LazyLock::new(Mutex::default);
+pub struct Job {
+    key: String,
+    cancelled: Arc<AtomicBool>,
+    start: Instant,
+}
+impl Job {
+    pub fn register(key: Option<&str>) -> Result<Self, String> {
+        let key = key
+            .map(str::to_owned)
+            .unwrap_or_else(|| uuid::Uuid::new_v4().to_string());
+        let cancelled = Arc::new(AtomicBool::new(false));
+        let mut pending = PENDING.lock().map_err(|_| "Worker unavailable")?;
+        if pending.contains_key(&key) {
+            return Err("Duplicate request".into());
+        }
+        pending.insert(key.clone(), cancelled.clone());
+        Ok(Self {
+            key,
+            cancelled,
+            start: Instant::now(),
+        })
+    }
+    pub fn check(&self) -> Result<(), String> {
+        if self.cancelled.load(Ordering::Relaxed) {
+            return Err("Cancelled".into());
+        }
+        if self.start.elapsed() > Duration::from_secs(300) {
+            return Err("Assistant timeout".into());
+        }
+        Ok(())
+    }
+    pub fn wait(&self, mut child: Child) -> Result<Output, String> {
+        // Drain both pipes while keeping ownership of the process for cancellation.
+        let stdout = drain(child.stdout.take().unwrap());
+        let stderr = drain(child.stderr.take().unwrap());
+        let result = loop {
+            if let Err(e) = self.check() {
+                break Err(e);
+            }
+            match child.try_wait() {
+                Ok(None) => std::thread::sleep(Duration::from_millis(75)),
+                Ok(Some(status)) => break Ok(status),
+                Err(e) => break Err(e.to_string()),
+            }
+        };
+        if result.is_err() {
+            let _ = child.kill();
+            let _ = child.wait();
+        }
+        let status = result?;
+        Ok(Output {
+            status,
+            stdout: stdout.join().map_err(|_| "Output reader stopped")??,
+            stderr: stderr.join().map_err(|_| "Error reader stopped")??,
+        })
+    }
+}
+
+fn drain(mut pipe: impl Read + Send + 'static) -> std::thread::JoinHandle<Result<Vec<u8>, String>> {
+    std::thread::spawn(move || {
+        let mut bytes = Vec::new();
+        pipe.read_to_end(&mut bytes).map_err(|e| e.to_string())?;
+        Ok(bytes)
+    })
+}
+
+impl Drop for Job {
+    fn drop(&mut self) {
+        if let Ok(mut pending) = PENDING.lock() {
+            pending.remove(&self.key);
+        }
+    }
+}
+
+#[tauri::command]
+pub fn cancel_assistant(key: String) {
+    if let Ok(pending) = PENDING.lock() {
+        if let Some(job) = pending.get(&key) {
+            job.store(true, Ordering::Relaxed);
+        }
+    }
+}
+
+#[test]
+fn cancel_is_scoped_and_request_ids_are_released() {
+    let first = Job::register(Some("a")).unwrap();
+    let second = Job::register(Some("b")).unwrap();
+    assert!(Job::register(Some("a")).is_err());
+    cancel_assistant("a".into());
+    assert!(first.check().is_err());
+    assert!(second.check().is_ok());
+    drop(first);
+    assert!(Job::register(Some("a")).is_ok());
+}
+
+#[test]
+fn worker_output_and_termination() {
+    let spawn = || {
+        std::process::Command::new(std::env::current_exe().unwrap())
+            .arg("--list")
+            .stdout(std::process::Stdio::piped())
+            .stderr(std::process::Stdio::piped())
+            .spawn()
+            .unwrap()
+    };
+    let job = Job::register(None).unwrap();
+    let result = job.wait(spawn()).unwrap();
+    assert!(result.status.success() && !result.stdout.is_empty());
+    cancel_assistant(job.key.clone());
+    assert_eq!(job.wait(spawn()).unwrap_err(), "Cancelled");
+    let mut timed = Job::register(None).unwrap();
+    timed.start -= Duration::from_secs(301);
+    assert_eq!(timed.wait(spawn()).unwrap_err(), "Assistant timeout");
+}
