@@ -58,11 +58,16 @@ fn sessions(
                         };
                         db.put(&session.id, "expected_tracks", expected)
                             .map_err(|e| e.to_string())?;
-                        db.enqueue(&session.id).map_err(|e| e.to_string())?;
+                        let automatic = !options
+                            .as_ref()
+                            .is_some_and(|o| o["manualTranscription"] == true);
+                        if automatic {
+                            db.enqueue(&session.id).map_err(|e| e.to_string())?;
+                        }
                         let lang = language.unwrap_or_default();
                         db.put(&session.id, "language", &lang)
                             .map_err(|e| e.to_string())?;
-                        if live == Some(true) {
+                        if automatic && live == Some(true) {
                             if let Ok(mut worker) = app.4.lock() {
                                 worker.start(
                                     &app.3.join(&session.id),
@@ -205,15 +210,18 @@ fn main() {
                 }
             }
             if let tauri::WindowEvent::CloseRequested { api, .. } = event {
-                if window
-                    .state::<App>()
-                    .2
-                    .lock()
-                    .is_ok_and(|capture| capture.is_some())
+                if cfg!(target_os = "macos")
+                    || window
+                        .state::<App>()
+                        .2
+                        .lock()
+                        .is_ok_and(|capture| capture.is_some())
                 {
                     api.prevent_close();
                     if window.is_fullscreen().unwrap_or(false) {
                         let _ = window.set_fullscreen(false);
+                    } else if cfg!(target_os = "macos") {
+                        let _ = window.hide();
                     } else {
                         let _ = window.minimize();
                     }
@@ -262,12 +270,28 @@ fn main() {
         .build(tauri::generate_context!())
         .expect("OpenVoxis startup failed")
         .run(|handle, event| {
+            #[cfg(target_os = "macos")]
+            if let tauri::RunEvent::Reopen { .. } = event {
+                let _ = meeting::show_library(handle.clone());
+            }
             if let tauri::RunEvent::Exit = event {
                 let app = handle.state::<App>();
                 if let Ok(mut worker) = app.4.lock() {
                     worker.stop()
                 }
-                let _ = app.2.lock().map(|mut guard| guard.take());
+                let recording = app.2.lock().ok().and_then(|mut guard| guard.take());
+                if let Some((id, mut capture)) = recording {
+                    let now = app.1.now_ms();
+                    let closed = capture.close().is_ok();
+                    if let Ok(db) = app.0.lock() {
+                        let _ = screen::update_share(&db, &id, now, "");
+                        if closed {
+                            let _ = db.stop(&id, now);
+                        } else {
+                            let _ = db.interrupt(&id);
+                        }
+                    }
+                }
             }
         });
 }

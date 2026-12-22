@@ -26,6 +26,7 @@ export function Simulator() {
   );
   const t = messages[lang];
   const pt = lang === "pt-BR";
+  const [manual,setManual]=useState(()=>localStorage.getItem("manual-transcription")==="true");
   const [live,setLive]=useState(true);
   const [language,setLanguage]=useState("");
   const [text,setText]=useState("");
@@ -157,7 +158,7 @@ export function Simulator() {
   async function run(action: "start" | "stop" | "list") {
     setBusy(true);
     try {
-      const data=await sessions(action, active?.id, mic, system, live, language, devices.some(([id])=>id===input)?input:"",acoustic);
+      const data=await sessions(action, active?.id, mic, system, live, language, devices.some(([id])=>id===input)?input:"",acoustic,manual);
       capturing.current=data.some(r=>r.status==="running");
       setRows(data);
       if(!data.some(r=>r.status==="running"))void processQueue();
@@ -234,7 +235,8 @@ export function Simulator() {
       <fieldset disabled={busy || !!active}>
         <label><input type="checkbox" checked={mic} onChange={e=>setMic(e.target.checked)}/>{pt?"Microfone":"Microphone"}</label>
         <label><input type="checkbox" checked={system} onChange={e=>setSystem(e.target.checked)}/>{pt?"Áudio do sistema":"System audio"}</label>
-        {real&&<><label><input type="checkbox" checked={live} onChange={e=>setLive(e.target.checked)}/>{pt?"Texto ao vivo":"Live text"}</label>
+        {real&&<label><input type="checkbox" checked={manual} onChange={e=>{setManual(e.target.checked);localStorage.setItem("manual-transcription",String(e.target.checked))}}/>{pt?"Gravar sem transcrição automática":"Record without automatic transcription"}</label>}
+        {real&&!manual&&<><label><input type="checkbox" checked={live} onChange={e=>setLive(e.target.checked)}/>{pt?"Texto ao vivo":"Live text"}</label>
         <select aria-label={pt?"Idioma da fala":"Speech language"} value={language} onChange={e=>setLanguage(e.target.value)}>
           <option value="">{pt?"Automático":"Auto"}</option><option value="pt">Português</option><option value="en">English</option>
         </select></>}

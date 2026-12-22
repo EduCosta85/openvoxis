@@ -200,7 +200,9 @@ impl Store {
     }
     pub fn interrupted_audio(&self) -> Result<Vec<String>> {
         let mut q = self.0.prepare(
-            "SELECT id FROM demos JOIN queue USING(id) WHERE state='interrupted' AND duration=0",
+            "SELECT id FROM demos WHERE state='interrupted' AND duration=0
+             AND (EXISTS(SELECT 1 FROM queue q WHERE q.id=demos.id)
+             OR EXISTS(SELECT 1 FROM extras e WHERE e.id=demos.id AND e.key='expected_tracks'))",
         )?;
         let rows = q.query_map([], |r| r.get(0))?;
         rows.collect()
@@ -587,4 +589,17 @@ fn overdue_audio_excludes_unreadable_decisions_and_pending_reviews() {
     }
     db.put(&id, "assistant", "{}").unwrap();
     assert_eq!(db.due_audio(10).unwrap(), vec![id]);
+}
+
+#[test]
+fn interrupted_manual_recording_can_recover_without_starting_transcription() {
+    let db = Store::open(Path::new(":memory:")).unwrap();
+    db.start(0).unwrap();
+    let id = db.list(0).unwrap()[0].id.clone();
+    db.put(&id, "expected_tracks", "both").unwrap();
+    db.interrupt(&id).unwrap();
+    assert_eq!(db.interrupted_audio().unwrap(), vec![id.clone()]);
+    db.recovered(&id, 2000).unwrap();
+    assert!(db.pending().unwrap().is_empty());
+    assert_eq!(db.list(0).unwrap()[0].duration_ms, 2000);
 }

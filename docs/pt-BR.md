@@ -74,3 +74,9 @@ Quando os avisos do Teams estão ativos, uma chamada detectada também exibe um 
 Em Detalhes e anotações, selecione o texto para aplicar negrito ou itálico. Os comandos de lista, tarefa e título de seção atuam sobre linhas. Marque as tarefas na prévia e use Salvar. As notas continuam em texto simples com marcadores.
 
 No assistente, selecione documentos locais e marque a opção de usá-los na coleta para incluir até três trechos relevantes por bloco no contexto do modelo local. Essa opção também vale para a coleta automática aberta. Desmarque para interromper o uso nas próximas solicitações. Os arquivos selecionados não são reabertos na revisão em segundo plano após reiniciar. Confira as sugestões com a fala citada antes de confirmar.
+
+### Gravar sem transcrição automática
+
+Selecione o microfone ou o áudio do sistema e marque **Gravar sem transcrição automática** antes de iniciar. A preferência fica salva. Novas gravações deixam de iniciar o texto ao vivo e de entrar na fila de transcrição, inclusive após recuperação de uma interrupção. Para processar depois, abra os detalhes e escolha **Transcrever localmente**. Isso não cancela tarefas anteriores nem altera as opções de captura de tela.
+
+No macOS, fechar a janela em tela cheia sai da tela cheia. Fora dela, fechar oculta a janela e mantém a gravação. Clique no Dock para reabrir. Para encerrar o aplicativo, use ⌘Q. No Windows, fechar durante a captura minimiza a janela.
