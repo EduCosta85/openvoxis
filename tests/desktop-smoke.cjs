@@ -1,0 +1,87 @@
+// Exercise the compiled UI with a synthetic in-memory native bridge. No device access.
+const {JSDOM}=require("jsdom"),fs=require("fs"),assert=require("node:assert/strict");
+const {window:w}=new JSDOM('<div id="root"></div>',{url:"http://localhost",runScripts:"outside-only",pretendToBeVisual:true});
+const errors=[];
+w.addEventListener("error",e=>errors.push(e.error));
+w.BroadcastChannel=BroadcastChannel;
+w.TextEncoder=TextEncoder;
+w.TextDecoder=TextDecoder;
+w.HTMLMediaElement.prototype.pause=()=>{};
+let row,plan,extras={},edited,reported,copied;
+const queued=process.argv.includes("--queue");
+let cancel,activeKey;
+Object.defineProperty(w.navigator,"language",{value:"en-US"});
+const broken=process.argv.includes("--broken");
+const doc=w.document;
+let counter=0;
+w.navigator.clipboard={writeText:async v=>{copied=v}};
+w.__TAURI_INTERNALS__={convertFileSrc:path=>"file://"+path,transformCallback:()=>++counter,invoke:async(cmd,a={})=>{
+ switch(cmd){
+  case "queue_state":return queued&&row?.status==="completed"?[[row.id,0]]:[];
+  case "transcribe":
+    assert.ok(a.key);
+    activeKey=a.key;
+    a.updates.onmessage({stage:"decode",track:"mic",position:20,total:60});
+    return new Promise((_,reject)=>{cancel=reject});
+  case "cancel_assistant":
+    assert.equal(a.key,activeKey);
+    cancel("Cancelled");return;
+  case "diagnostics":return {platform:"macos",queue:0,ffmpeg:true,preferenceError:broken?"bad preference":null};
+  case "sessions":
+    if(a.action==="start"){
+     plan=a.options.plan;
+     row={id:"dd83e3ab-1360-4040-b3c8-19ce3afe398e",title:"Synthetic",status:"running",tags:"",notes:"",transcript:"",duration_ms:0,started_ms:Date.now()};
+     extras.assistant=JSON.stringify({...plan,covered:[],items:[],chat:[]});
+    }
+    if(a.action==="stop")row={...row,status:"completed",duration_ms:62000,transcript:"[00:00] Sam: Hello\n[00:03] Sam: Welcome\n[00:08] Lee: Thanks"};
+    return row?[row]:[];
+  case "tracks":return row.status==="running"?["mic.wav"]:[];
+  case "extra":if(a.value!==undefined)extras[a.key]=a.value;return extras[a.key]||"";
+  case "live_text":return ["",""];
+  case "report":reported=a;return true;
+  case "edit":edited=a;return true;
+  default:return [];
+ }
+}};
+const path="apps/desktop/dist/assets/";
+const source=fs.readFileSync(path+fs.readdirSync(path).find(n=>n.endsWith(".js")),"utf8");
+const wait=(ms=100)=>new Promise(res=>setTimeout(res,ms));
+const find=(tag,text)=>[...doc.querySelectorAll(tag)].find(el=>el.textContent.trim().startsWith(text));
+const click=async el=>{assert.ok(el);el.click();await wait()};
+const input=async(el,v)=>{Object.getOwnPropertyDescriptor(Object.getPrototypeOf(el),"value").set.call(el,v);el.dispatchEvent(new w.Event("input",{bubbles:true}));await wait()};
+async function run(){
+ w.eval(source);await wait(400);
+ if(broken){
+   assert.match(doc.body.textContent,/bad preference/);
+   await click(find("button","Select both tracks"));
+   assert.equal(find("label","Record without automatic").querySelector("input").checked,true);
+   assert.equal(find("label","Live text"),undefined);
+   return;
+ }
+ await click(find("label","Microphone").querySelector("input"));
+ await click(find("summary","Prepare meeting"));
+ await input(find("label","Agenda,").querySelector("textarea"),"First\nSecond");
+ await input(find("label","Planned minutes").querySelector("input"),"5");
+ await click([...doc.querySelectorAll("button")].find(b=>b.textContent==="Record"));
+ assert.equal(plan.minutes,5);assert.equal(plan.agenda,"First\nSecond");
+ assert.match(doc.body.textContent,/2 topics remaining/);
+ await click(find("summary","Assistant and chat"));
+ await click(find("label","First").querySelector("input"));
+ assert.deepEqual(JSON.parse(extras.assistant).covered,["First"]);
+ await click(find("button","Stop recording"));
+ if(queued){
+   assert.equal(doc.querySelector("progress").value,20);
+   await click(find("button","Cancel transcription"));
+   assert.equal(w.localStorage.getItem("pause-transcription"),"true");
+   assert.ok(find("button","Resume queue"));
+   assert.equal(doc.querySelector("progress"),null);
+   return;
+ }
+ await click(find("summary","Details and notes"));
+ await click(find("button","Copy block"));assert.match(copied,/Hello\n.*Welcome/);
+ await click(find("summary","Assistant and chat"));
+ await click(find("label","Open report").querySelector("input"));
+ await click(find("button","Export HTML"));
+ assert.equal(reported.open,true);assert.match(reported.content,/\[x\] First/);
+}
+run().then(()=>{assert.deepEqual(errors,[]);console.log("UI OK",broken?"recovery":queued?"queue cancellation":"agenda, timer, capture, turns, export");process.exit(0)}).catch(e=>{console.error(String(e.stack).slice(0,350),errors,doc.body.textContent.slice(-750));process.exit(1)});

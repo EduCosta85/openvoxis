@@ -4,7 +4,11 @@
   "packageManager": "pnpm@11.20.0",
   "scripts": {
     "desktop": "pnpm --filter @openvoxis/desktop tauri dev",
-    "build": "pnpm --filter @openvoxis/desktop build"
+    "build": "pnpm --filter @openvoxis/desktop build",
+    "test:desktop": "node tests/desktop-smoke.cjs && node tests/desktop-smoke.cjs --broken && node tests/desktop-smoke.cjs --queue"
   },
-  "license": "Apache-2.0"
+  "license": "Apache-2.0",
+  "devDependencies": {
+    "jsdom": "26.1.0"
+  }
 }

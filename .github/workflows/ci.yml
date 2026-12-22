@@ -26,6 +26,7 @@ jobs:
       - run: uv run --locked --all-packages --extra cpu python workers/transcription/test_audio.py
       - run: node --test tests/timeline.test.mjs
       - run: pnpm build
+      - run: pnpm test:desktop
       - run: cargo test --workspace --locked
       - run: cargo test -p openvoxis --locked managed_runtime_smoke -- --ignored
       - if: runner.os == 'macOS'
