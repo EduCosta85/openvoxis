@@ -64,6 +64,7 @@ impl Job {
         stderr: std::thread::JoinHandle<Result<Vec<u8>, String>>,
         deadline: bool,
     ) -> Result<Output, String> {
+        let _role = ProcessRole::register(child.id(), if deadline { "assistant" } else { "final" });
         // Drain both pipes while keeping ownership of the process for cancellation.
         let stdout = drain(child.stdout.take().unwrap());
 
@@ -212,4 +213,36 @@ fn speech_events_are_separate_from_errors() {
     .unwrap();
     assert_eq!(events.len(), 1);
     assert_eq!(err, b"failed");
+}
+
+static ROLES: LazyLock<Mutex<HashMap<u32, &'static str>>> = LazyLock::new(Mutex::default);
+struct ProcessRole(u32);
+impl ProcessRole {
+    fn register(pid: u32, role: &'static str) -> Self {
+        if let Ok(mut db) = ROLES.lock() {
+            db.insert(pid, role);
+        }
+        Self(pid)
+    }
+}
+impl Drop for ProcessRole {
+    fn drop(&mut self) {
+        if let Ok(mut db) = ROLES.lock() {
+            db.remove(&self.0);
+        }
+    }
+}
+pub fn role(pid: u32) -> &'static str {
+    ROLES
+        .lock()
+        .ok()
+        .and_then(|db| db.get(&pid).copied())
+        .unwrap_or("other")
+}
+#[test]
+fn temporary_roles_are_removed_on_exit() {
+    let task = ProcessRole::register(u32::MAX, "final");
+    assert_eq!(role(u32::MAX), "final");
+    drop(task);
+    assert_eq!(role(u32::MAX), "other");
 }

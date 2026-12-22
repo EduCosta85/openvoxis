@@ -42,7 +42,21 @@ def language_for(model, path, fixed):
             language, confidence, _ = model.detect_language(audio=audio)
             if confidence >= 0.5:
                 scores[language] += confidence
-    return scores.most_common(1)[0][0] if scores else None
+        if scores:
+            return scores.most_common(1)[0][0]
+        # Sparse language sampling can miss speech between windows. Never publish
+        # a partial replacement when speech exists but its language is unknown.
+        from faster_whisper.vad import get_speech_timestamps
+        wav.rewind()
+        while raw := wav.readframes(block):
+            samples = np.frombuffer(raw, dtype="<i2")
+            usable = len(samples) // 3 * 3
+            if usable < 3:
+                break
+            audio = samples[:usable].astype("float32").reshape(-1, 3).mean(axis=1) / 32768
+            if np.max(np.abs(audio)) >= 0.003 and get_speech_timestamps(audio):
+                raise ValueError(f"Uncertain language on {path.stem}. Choose a fixed language and retry.")
+        return None
 
 
 if "unique_turns" not in globals():

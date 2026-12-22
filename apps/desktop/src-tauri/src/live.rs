@@ -7,7 +7,8 @@ use std::sync::Arc;
 pub struct Live {
     child: Option<Child>,
     sender: Option<std::sync::mpsc::Sender<()>>,
-    latest: Arc<Mutex<String>>,
+    timings: Arc<Mutex<std::collections::BTreeMap<String, (Option<f64>, f64, Option<f64>)>>>,
+    latest: Arc<Mutex<Vec<(String, String)>>>,
     problem: Option<String>,
     warning: Arc<Mutex<String>>,
 }
@@ -28,8 +29,18 @@ impl Live {
             });
         }
         self.latest = Arc::default();
+        self.timings = Arc::default();
         self.warning = Arc::default();
         self.problem = None;
+    }
+    pub fn metrics(&self) -> (Option<u32>, serde_json::Value) {
+        (
+            self.child.as_ref().map(|c| c.id()),
+            self.timings
+                .lock()
+                .map(|v| serde_json::json!(*v))
+                .unwrap_or_default(),
+        )
     }
     pub fn start(
         &mut self,
@@ -76,6 +87,7 @@ impl Live {
         }
         let mut child = cmd
             .env("HF_HUB_OFFLINE", "1")
+            .env("OPENVOXIS_TIMING", "1")
             .env("OPENVOXIS_LANGUAGE", language)
             .args([
                 "-I",
@@ -115,22 +127,40 @@ impl Live {
         self.child = Some(child);
         let warning = self.warning.clone();
         let latest = self.latest.clone();
+        let timings = self.timings.clone();
         std::thread::spawn(move || {
             for line in BufReader::new(stdout).lines().map_while(Result::ok) {
+                if let Some(payload) = line.strip_prefix("OV_TIMING ") {
+                    if let Ok((name, lag, decode, voice)) =
+                        serde_json::from_str::<(String, Option<f64>, f64, Option<f64>)>(payload)
+                    {
+                        if let Ok(mut data) = timings.lock() {
+                            data.insert(name, (lag, decode, voice));
+                        }
+                    }
+                    continue;
+                }
                 if line == "VOICE_UNAVAILABLE" {
                     if let Ok(mut w) = warning.lock() {
                         *w = "VOICE_UNAVAILABLE".into()
                     }
                     continue;
                 }
-                if let Ok(turns) = serde_json::from_str::<Vec<(f64, String, String)>>(&line) {
+                if let Ok(turns) = serde_json::from_str::<Vec<(String, f64, String, String)>>(&line)
+                {
                     let text = turns
                         .into_iter()
-                        .map(|(t, name, text)| {
-                            format!("[{:02}:{:02}] {name}: {text}", t as u64 / 60, t as u64 % 60)
+                        .map(|(key, t, name, text)| {
+                            (
+                                key,
+                                format!(
+                                    "[{:02}:{:02}] {name}: {text}",
+                                    t as u64 / 60,
+                                    t as u64 % 60
+                                ),
+                            )
                         })
-                        .collect::<Vec<_>>()
-                        .join("\n");
+                        .collect::<Vec<_>>();
                     if let Ok(mut value) = latest.lock() {
                         *value = text
                     }
@@ -146,7 +176,7 @@ impl Drop for Live {
     }
 }
 #[tauri::command]
-pub fn live_text(app: State<App>) -> Result<(String, String), String> {
+pub fn live_text(app: State<App>) -> Result<(Vec<(String, String)>, String), String> {
     let mut live = app.4.lock().map_err(|_| "Live worker unavailable")?;
     if let Some(e) = &live.problem {
         return Err(e.clone());

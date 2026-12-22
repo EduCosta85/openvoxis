@@ -37,7 +37,7 @@ w.__TAURI_INTERNALS__={convertFileSrc:path=>"file://"+path,transformCallback:()=
     return row?[row]:[];
   case "tracks":return row.status==="running"?["mic.wav"]:[];
   case "extra":if(a.value!==undefined)extras[a.key]=a.value;return extras[a.key]||"";
-  case "live_text":return ["",""];
+  case "live_text":return [[],""];
   case "report":reported=a;return true;
   case "edit":edited=a;return true;
   default:return [];

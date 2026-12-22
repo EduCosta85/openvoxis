@@ -3,6 +3,7 @@ import json
 import os
 import sys
 import threading
+from time import perf_counter
 import wave
 from pathlib import Path
 
@@ -20,6 +21,37 @@ def preview(turns):
     return [(at, name, text) for at, _, name, text in unique_turns(candidates)][-60:]
 
 
+class Snapshots:
+    """Keep revisions local to a track, including when echo filtering hides a turn."""
+    def __init__(self):
+        self.rows = {}
+        self.counter = 0
+
+    def update(self, turns):
+        identities = {}
+        for path, track in turns.items():
+            old = list(self.rows.get(path, []))
+            current = []
+            for at, source, text, *names in track:
+                name = names[0] if names else source
+                choices = [(previous.casefold() != text.casefold(), abs(t-at), i)
+                           for i, (t, previous, key) in enumerate(old) if abs(t-at) <= 0.8]
+                if choices:
+                    _, _, i = min(choices)
+                    key = old.pop(i)[2]
+                else:
+                    self.counter += 1
+                    key = f"{source}-{self.counter}"
+                current.append((at, text, key))
+                identities.setdefault((at,source,name,text), []).append(key)
+            self.rows[path] = current
+        result = []
+        for turn in unique_turns([t for t, keys in identities.items() for _ in keys]):
+            at, source, name, text = turn
+            result.append((identities[turn].pop(0), at, name, text))
+        return result[-60:]
+
+
 def window(path, start):
     import numpy as np
     with wave.open(str(path), "rb") as wav:
@@ -29,7 +61,7 @@ def window(path, start):
         if end <= start:
             return start, None
         wav.setpos(start)
-        pcm = np.frombuffer(wav.readframes(min(end - start, 18 * 48000)), dtype="<i2")
+        pcm = np.frombuffer(wav.readframes(min(end - start, 840000)), dtype="<i2")
         size = len(pcm) // 3 * 3
         if size == 0:
             return start, None
@@ -48,18 +80,30 @@ def identify(voices, path, revised, ends, temporary):
 
 def follow(model, paths, language, done, voices=None):
     temporary = {}
+    snapshots = Snapshots()
     heads = {path: 0 for path in paths}
     turns = {path: [] for path in paths}
+    def report(path, end, decode, voice=None):
+        if os.getenv("OPENVOXIS_TIMING") != "1":
+            return
+        try:
+            with wave.open(str(path),"rb") as wav:
+                lag = max(0, wav.getnframes()-end)/48000
+        except (OSError,EOFError,wave.Error):
+            lag = None
+        print("OV_TIMING "+json.dumps([path.stem, lag, decode, voice]),flush=True)
+
     while not done.is_set():
         for path in paths:
             head = heads[path]
-            start = max(0, head - 5 * 48000)
+            start = max(0, head - 14 * 48000)
             try:
                 end, audio = window(path, start)
-            except (EOFError, wave.Error):
+            except (EOFError, wave.Error, FileNotFoundError):
                 continue
-            if end < head + 3 * 48000 or audio is None:
+            if end < head + 168000 or audio is None:
                 continue
+            started=perf_counter()
             segments, _ = model.transcribe(audio, language=language, vad_filter=True,
             vad_parameters={"min_silence_duration_ms": int(os.getenv("OPENVOXIS_SILENCE", "2000"))},
                                            condition_on_previous_text=False)
@@ -68,13 +112,17 @@ def follow(model, paths, language, done, voices=None):
             revised = [(start / 48000 + s.start, path.stem, s.text.strip()) for s in accepted]
             turns[path] = (keep + revised)[-120:]
             heads[path] = end
-            print(json.dumps(preview(turns)), flush=True)
+            print(json.dumps(snapshots.update(turns)), flush=True)
+            decoded=perf_counter()-started
+            report(path,end,decoded)
             if voices and revised and not done.is_set():
+                started=perf_counter()
                 try:
                     ends = [start / 48000 + s.end for s in accepted]
                     labeled = identify(voices, path, revised, ends, temporary)
                     turns[path] = (keep + labeled)[-120:]
-                    print(json.dumps(preview(turns)), flush=True)
+                    report(path,end,decoded,perf_counter()-started)
+                    print(json.dumps(snapshots.update(turns)), flush=True)
                 except Exception:
                     voices = None
                     print("VOICE_UNAVAILABLE", flush=True)

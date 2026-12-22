@@ -1,7 +1,7 @@
 import {useState,useEffect} from "react";
 import {invoke} from "@tauri-apps/api/core";
 
-type Sample=[number,number,number,number|null];
+type Sample=[number,number,number,number|null,Record<string,[number,number]>,Record<string,[number|null,number,number|null]>,number|null];
 export function Metrics({pt}:{pt:boolean}){
  const [samples,setSamples]=useState<Sample[]>([]);
  const [error,setError]=useState("");
@@ -19,6 +19,8 @@ export function Metrics({pt}:{pt:boolean}){
    return ()=>{done=true;clearTimeout(timer)}
  },[]);
  const latest=samples.at(-1);
+ const roles:Record<string,string>=pt?{desktop:"Aplicativo",live:"Ao vivo",final:"Transcrição final",assistant:"Assistente",other:"Outros"}:{desktop:"Desktop",live:"Live",final:"Final transcription",assistant:"Assistant",other:"Other"};
+ const seconds=(n:number|null)=>n===null?"—":n.toFixed(2)+" s";
  if(!latest||error)return <p>{error||"…"}</p>;
  return <div className="filters">
    {([0,1] as const).map(k=>{
@@ -36,6 +38,13 @@ export function Metrics({pt}:{pt:boolean}){
        {samples.map((x,i)=>x[3]!==null&&<rect key={i} x={i*4} width={3} height={x[3]/2+1} y={52-x[3]/2} fill="#227a64"/>)}
      </svg>
    </div>
+   <div><b>{pt?"Fila":"Queue"} · {latest[6]??"—"}</b>
+     <svg viewBox="0 0 240 54" width="240" height="54" style={{display:"block"}}>
+       {samples.map((x,i)=>x[6]!==null&&<rect key={i} x={i*4} width={3} height={x[6]*50/Math.max(1,...samples.map(s=>s[6]??0))+1} y={52-x[6]*50/Math.max(1,...samples.map(s=>s[6]??0))} fill="#227a64"/>)}
+     </svg>
+   </div>
+   <div>{Object.entries(latest[4]||{}).map(([key,[cpu,mem]])=><p key={key}>{roles[key]} · CPU {samples.length<2?"…":cpu.toFixed(1)+"%"} · {(mem/1048576).toFixed(0)} MiB</p>)}</div>
+   <div>{Object.entries(latest[5]||{}).map(([key,[lag,decode,voice]])=><p key={key}>{key} · {pt?"Atraso":"Lag"} {seconds(lag)} · {pt?"Transcrição":"Decode"} {seconds(decode)} · {pt?"Vozes":"Voices"} {seconds(voice)}</p>)}</div>
    <span>{latest[2]} {pt?"processos":"processes"}</span>
  </div>
 }

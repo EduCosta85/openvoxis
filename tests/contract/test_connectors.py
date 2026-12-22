@@ -99,3 +99,17 @@ for line in sys.stdin:
         self.assertEqual(result["sources"],[("result","selected")])
         with self.assertRaises(ValueError):
             lookup_context(dict(question="",lookup="cards"))
+
+    @patch.dict("os.environ", {"OPENVOXIS_SECTIONS_PORT":"31415"})
+    @patch("connectors.search.http.client.HTTPConnection")
+    def test_sections_are_bounded_and_send_only_selected_topic(self, http):
+        from connectors.search import lookup_context
+        reply = http.return_value.getresponse.return_value
+        reply.status=200
+        reply.read.return_value=json.dumps({"sections":[None,{"title":"Plan","text":"Release","url":"ignored"}]*12}).encode()
+        result=lookup_context(dict(question="topic", lookup="sections", transcript="private",port=123))
+        http.assert_called_once_with("127.0.0.1",31415,timeout=6)
+        self.assertEqual(json.loads(http.return_value.request.call_args.args[2]),{"query":"topic","limit":8})
+        self.assertEqual(result["sources"],[("Plan","Release")]*8)
+        reply.status=302
+        self.assertEqual(lookup_context(dict(question="topic",lookup="sections"))["failed"],["Sections"])

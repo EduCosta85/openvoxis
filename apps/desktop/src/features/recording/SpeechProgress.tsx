@@ -8,7 +8,7 @@ export function useSpeechProgress(pt:boolean,stopQueue?:()=>void){
  const active=useRef("");
  const [step,setStep]=useState<Update>();
  const [error,setError]=useState("");
- async function transcribe(id:string){
+ async function transcribe(id:string, language?:string){
    if(active.current)throw Error("Transcription in progress");
    const key=crypto.randomUUID();
    active.current=key;
@@ -16,7 +16,7 @@ export function useSpeechProgress(pt:boolean,stopQueue?:()=>void){
    setError("");
    const updates=new Channel<Update>();
    updates.onmessage=value=>{if(active.current===key)setStep(value)};
-   try{return await invoke<string>("transcribe",{id,key,updates,options:speechOptions()})}
+   try{return await invoke<string>("transcribe",{id,key,updates,options:{...speechOptions(),language}})}
    finally{active.current="";setStep(undefined)}
  }
  const labels=pt?

@@ -70,3 +70,15 @@ class Transcription(unittest.TestCase):
         turns = identify(voices,Path("mic.wav"),revised,[2,3,4],{})
         self.assertEqual([name for _,name,_ in preview({"mic":turns})],["#1","voice-known","#1"])
         self.assertEqual([source for _,source,_,_ in turns],["mic"]*3)
+
+    def test_revisions_and_echo_preserve_track_identity(self):
+        from workers.transcription.live import Snapshots
+        snapshots = Snapshots()
+        text = "we need to update this file"
+        mic = [(1,"mic",text)]
+        first = snapshots.update({"mic":mic})[0][0]
+        visible = snapshots.update({"mic":mic,"system":[(1,"system",text)]})
+        self.assertEqual(len(visible),1)
+        self.assertNotEqual(first,visible[0][0])
+        self.assertEqual(snapshots.update({"mic":[(1.2,"mic","revised","#1")],"system":[]})[0][0],first)
+        self.assertNotEqual(snapshots.update({"mic":[(5,"mic","revised")]})[0][0],first)

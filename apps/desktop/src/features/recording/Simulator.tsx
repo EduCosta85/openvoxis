@@ -32,7 +32,7 @@ export function Simulator() {
   const [manual,setManual]=useState(()=>localStorage.getItem("manual-transcription")==="true");
   const [live,setLive]=useState(true);
   const [language,setLanguage]=useState("");
-  const [text,setText]=useState("");
+  const [liveTurns,setLiveTurns]=useState<[string,string][]>([]);
   const [warning,setWarning]=useState("");
   const [acoustic,setAcoustic]=useState(false);
   const [mic,setMic] = useState(false);
@@ -191,13 +191,13 @@ export function Simulator() {
   useEffect(() => { document.documentElement.lang = lang; }, [lang]);
   useEffect(() => {
     if (!active) return;
-    setWarning("");setText("");setLiveNotes(active.notes);setLiveNote("");
+    setWarning("");setLiveTurns([]);setLiveNotes(active.notes);setLiveNote("");
     const notePoll=setInterval(()=>invoke<string>("active_notes",{id:active.id}).then(value=>{
       if(!canceled)setLiveNotes(value);
     }).catch(()=>{}),3000);
-    const livePoll=setInterval(()=>invoke<[string,string]>("live_text").then(([result,warning])=>{
+    const livePoll=setInterval(()=>invoke<[[string,string][],string]>("live_text").then(([result,warning])=>{
       if(canceled)return;
-      setText(result);
+      setLiveTurns(result);
       if(warning)setWarning(pt?"Vozes ao vivo indisponíveis. Exibindo os canais de áudio.":"Live speaker identification unavailable. Showing audio channels.");
     }).catch(e=>setWarning(String(e))),1500);
     const start = performance.now();
@@ -225,6 +225,7 @@ export function Simulator() {
     });
     return ()=>{stale=true};
   },[active]);
+  const displayTurns=useMemo(()=>liveTurns.map(([id,line])=>({id,line:showNames(line,profiles)})),[liveTurns,profiles]);
   const real = mic || system;
   return <main>
     <header><strong>OpenVoxis</strong>
@@ -308,9 +309,9 @@ export function Simulator() {
       </form>
       {liveNotes&&<details><summary>{pt?"Notas e marcas":"Notes and marks"}</summary><pre>{liveNotes}</pre></details>}
       {warning&&<aside>{warning}</aside>}
-      {text&&<pre className="live">{showNames(text,profiles)}</pre>}
+      {!!displayTurns.length&&<div className="live">{displayTurns.map(turn=><div key={turn.id}>{turn.line}</div>)}</div>}
       <Screens live id={active.id} pt={pt} at={(active.duration_ms+tick)/1000}/>
-      <Assistant elapsed={(active.duration_ms+tick)/1000} key={active.id} id={active.id} pt={pt} transcript={showNames(text,profiles)} notes={liveNotes}/>
+      <Assistant elapsed={(active.duration_ms+tick)/1000} key={active.id} id={active.id} pt={pt} transcript={displayTurns.map(turn=>turn.line).join("\n")} turns={displayTurns} notes={liveNotes}/>
     </div>}
     <Voices profiles={profiles} pt={pt} refresh={(p,merged)=>{
       setProfiles(p);
@@ -428,13 +429,14 @@ function Tracks({row,pt,update,locked,remove,reviewing}:{reviewing:boolean;locke
     } catch(e){setMessage(String(e))}
     finally{setPending(false)}
   }
+  const [retryLanguage,setRetryLanguage]=useState("saved");
   const speech=useSpeechProgress(pt);
   async function submit(transcribe:boolean){
     setPending(true);
     setMessage("");
     try {
       if (transcribe) {
-        const transcript=await speech.transcribe(id);
+        const transcript=await speech.transcribe(id,retryLanguage==="saved"?undefined:retryLanguage);
         update({transcript});
       } else {
         await invoke("edit",{id,...draft});
@@ -479,6 +481,13 @@ function Tracks({row,pt,update,locked,remove,reviewing}:{reviewing:boolean;locke
     </div>
     {!!draft.notes&&<button onClick={()=>copy(draft.notes)}>{pt?"Copiar notas":"Copy notes"}</button>}
     <button disabled={pending} onClick={()=>submit(false)}>{pt?"Salvar":"Save"}</button>
+    {!!paths.length&&<label>{pt?"Idioma desta tentativa":"Language for this attempt"}
+      <select disabled={pending||locked} value={retryLanguage} onChange={e=>setRetryLanguage(e.target.value)}>
+        <option value="saved">{pt?"Usar configuração da reunião":"Use meeting setting"}</option>
+        <option value="">{pt?"Detectar por trilha":"Detect per track"}</option>
+        <option value="pt">Português</option><option value="en">English</option>
+      </select>
+    </label>}
     {!!paths.length && <button disabled={pending||locked} onClick={()=>submit(true)}>{pt?"Transcrever localmente":"Transcribe locally"}</button>}
     <div className="filters">
       <select disabled={pending||locked} value={scope} onChange={e=>setScope(e.target.value)}>

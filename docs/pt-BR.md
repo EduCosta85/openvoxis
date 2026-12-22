@@ -96,3 +96,9 @@ Antes de iniciar as capturas periódicas, ajuste as quatro bordas em porcentagem
 A descrição automática opcional usa um modelo visual local do Ollama. Ela considera apenas imagens novas, com pouco texto, termos de gráficos ou várias porcentagens. Enquanto uma descrição está em andamento, outras capturas continuam, sem acumular pedidos. Uma falha suspende novas descrições automáticas até reiniciar as capturas. É possível solicitar uma descrição manual depois.
 
 Em Diagnóstico local, o ajuste opcional de maiúsculas e minúsculas considera o glossário e siglas ou nomes com capitalização interna reconhecidos nos 90 segundos anteriores. A opção só altera a grafia de palavras já transcritas.
+
+### Revisões e diagnóstico
+
+O texto ao vivo usa trechos de pelo menos 3,5 segundos e uma janela de até 17,5 segundos. A mesma fala pode receber um nome ou correção posterior. O assistente procura manter as edições manuais quando a citação muda. As identificações ao vivo são provisórias.
+
+Se uma trilha contiver fala sem idioma confiável, a transcrição anterior permanece. Em Detalhes e anotações, selecione o idioma desta tentativa e transcreva novamente. Isso não muda o padrão da reunião. Em Diagnóstico local, o atraso de cada canal representa o áudio acumulado entre a leitura da janela e o fim do processamento. O traço indica uma medição indisponível.

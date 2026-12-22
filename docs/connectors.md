@@ -25,3 +25,7 @@ External excerpts from all enabled sources are ranked locally by matching questi
 Choose an agenda line or enter a topic in Prepare context from the agenda. Selecting a line fills the editable field only. Look up once queries one selected source with at most 500 characters. The lookup request omits speech, notes, screenshots and other agenda lines. No text model is required to preview the results.
 
 Adding an excerpt makes it available to chat in the current meeting. Enable document context separately for local collection. Adding more results turns that setting off so you can review the selection. The automatic collector never initiates a connector lookup. The local model can incorporate terminology from selected excerpts in saved suggestions. Check both the generated text and its cited speech.
+
+## Section index adapter
+
+To integrate a trusted local knowledge service, set OPENVOXIS_SECTIONS_PORT to its local port. Under Prepare context from the agenda, choose Local knowledge sections and review the lookup text. The source indicator checks configuration only. An explicit lookup posts to `http://127.0.0.1:<port>/v1/sections/search`. The service should accept JSON of the form `{"query":"deployment policy","limit":8}` and return `{"sections":[{"title":"Release process","text":"Review the change log."}]}`. No link is required. The client ignores unrelated fields, rejects redirects and reads at most 512001 bytes to enforce a 512000-byte response limit. A local service can forward queries or log them. Use only trusted services.

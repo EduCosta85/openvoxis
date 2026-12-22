@@ -267,6 +267,7 @@ fn main() {
             meeting::call_panel,
             meeting::show_library,
             meeting::documents,
+            configured_sources,
             meeting::references,
             meeting::report,
             queue_state,
@@ -345,6 +346,11 @@ async fn transcribe(
             db.get(&id, "language").map_err(|e| e.to_string())?,
             covers_tracks(&expected, &paths),
         )
+    };
+    let language = match options.as_ref().and_then(|o| o["language"].as_str()) {
+        None => language,
+        Some(value @ ("" | "pt" | "en")) => value.to_owned(),
+        _ => return Err("Unsupported language".into()),
     };
     let (python, model) = runtime(&app.3)?;
     app.0
@@ -714,8 +720,20 @@ fn diagnostics(app: State<App>) -> serde_json::Value {
 }
 
 #[tauri::command]
-async fn resources() -> Result<(f32, u64, usize, Option<u32>), String> {
-    tauri::async_runtime::spawn_blocking(|| {
+async fn resources(app: State<'_, App>) -> Result<serde_json::Value, String> {
+    let (live, timings) = app
+        .4
+        .lock()
+        .map_err(|_| "Live metrics unavailable")?
+        .metrics();
+    let queued = app
+        .0
+        .lock()
+        .map_err(|_| "Storage unavailable")?
+        .queue_state()
+        .ok()
+        .map(|entries| entries.len());
+    tauri::async_runtime::spawn_blocking(move || {
         use std::sync::OnceLock;
         use sysinfo::{ProcessesToUpdate, System};
         static STATS: OnceLock<Mutex<System>> = OnceLock::new();
@@ -739,14 +757,33 @@ async fn resources() -> Result<(f32, u64, usize, Option<u32>), String> {
         }
         let mut cpu = 0.;
         let mut memory = 0;
+        let mut roles = std::collections::BTreeMap::<&str, (f32, u64)>::new();
         for pid in &ids {
             if let Some(process) = system.process(*pid) {
+                let role = if *pid == root {
+                    "desktop"
+                } else if Some(pid.as_u32()) == live {
+                    "live"
+                } else {
+                    jobs::role(pid.as_u32())
+                };
+                let entry = roles.entry(role).or_default();
+                entry.0 += process.cpu_usage();
+                entry.1 += process.memory();
                 cpu += process.cpu_usage();
                 memory += process.memory();
             }
         }
         drop(system);
-        Ok((cpu, memory, ids.len(), gpu::sample()))
+        Ok(serde_json::json!([
+            cpu,
+            memory,
+            ids.len(),
+            gpu::sample(),
+            roles,
+            timings,
+            queued
+        ]))
     })
     .await
     .map_err(|e| e.to_string())?
@@ -799,4 +836,25 @@ fn retention_requires_requested_sources() {
     assert!(!covers_tracks("unknown", &mic));
     assert!(covers_tracks("", &mic));
     assert!(covers_tracks("both", &[mic, system].concat()));
+}
+
+#[tauri::command]
+fn configured_sources() -> serde_json::Value {
+    let port = |name: &str| {
+        std::env::var(name)
+            .ok()
+            .and_then(|v| v.parse::<u16>().ok())
+            .is_some_and(|v| v > 0)
+    };
+    let stdio = std::env::var("OPENVOXIS_MCP_STDIO")
+        .ok()
+        .and_then(|raw| serde_json::from_str::<Vec<String>>(&raw).ok())
+        .is_some_and(|cmd| {
+            cmd.first().is_some_and(|exe| {
+                let path = std::path::Path::new(exe);
+                path.is_absolute() && path.is_file()
+            })
+        });
+    serde_json::json!({"mcp":port("OPENVOXIS_MCP_PORT"),"sections":port("OPENVOXIS_SECTIONS_PORT"),
+        "cards":stdio,"documents":stdio,"events":stdio})
 }

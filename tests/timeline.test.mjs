@@ -86,3 +86,12 @@ test("vision selection ignores OCR errors and already described images",()=>{
  assert.equal(figureCandidate({...frame,text:"",description:"diagram"}),false);
  assert.equal(figureCandidate({...frame,text:""}),true);
 });
+
+test("live revisions follow one source identity without overwriting edits",()=>{
+ const a={kind:"task",text:"Send",owner:"",quote:"send today"};
+ const b={...a,quote:"send tomorrow"};
+ const old=reconcile([],[a],a.quote,false,[{id:"mic-1",line:a.quote}]);
+ const turns=[{id:"mic-1",line:b.quote}];
+ assert.deepEqual(reconcile(old,[b],b.quote,false,turns).map(x=>x.quote),[b.quote]);
+ assert.deepEqual(reconcile([{...old[0],edited:true}],[b],b.quote,false,turns).map(x=>x.quote),[a.quote]);
+});

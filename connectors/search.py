@@ -246,12 +246,43 @@ def stdio_search(question, categories):
         proc.stdout.close()
 
 
+def sections(query):
+    """An explicitly configured read-only local section index."""
+    port = int(os.environ["OPENVOXIS_SECTIONS_PORT"])
+    if not 1 <= port <= 65535:
+        raise ValueError("Invalid section index port")
+    client = http.client.HTTPConnection("127.0.0.1", port, timeout=6)
+    try:
+        client.request("POST", "/v1/sections/search", json.dumps({"query": query[:500], "limit": 8}),
+                       {"Content-Type":"application/json", "Accept":"application/json"})
+        response = client.getresponse()
+        if response.status != 200:
+            raise ValueError("Section search failed")
+        raw = response.read(512001)
+        if len(raw) > 512000:
+            raise ValueError("Sections too large")
+        rows = json.loads(raw)["sections"]
+        if not isinstance(rows, list):
+            raise ValueError("Expected sections")
+        return [(item["title"].strip()[:200], item["text"].strip()[:2400]) for item in rows
+                if isinstance(item, dict) and all(isinstance(item.get(k), str) and item[k].strip()
+                                                for k in ("title", "text"))][:8]
+    finally:
+        client.close()
+
+
 def lookup_context(request):
     """One explicit topic lookup. Ignore transcript, agenda and renderer-provided results."""
     query = request.get("question", "").strip()[:500]
     if not query:
         raise ValueError("Enter a lookup topic")
     source = request.get("lookup")
+    if source == "sections":
+        try:
+            hits = sections(query)
+            return {"sources":hits, "counts":{"Sections":len(hits)}, "failed":[]}
+        except (KeyError, ValueError, OSError, TypeError, http.client.HTTPException):
+            return {"sources":[], "counts":{}, "failed":["Sections"]}
     if source not in ("git", "mcp", "cards", "documents", "events"):
         raise ValueError("Unknown context source")
     data = {"question": query, "mcp": source == "mcp"}
