@@ -7,7 +7,7 @@ use hound::{WavSpec, WavWriter};
 use std::{
     path::Path,
     sync::{
-        atomic::{AtomicBool, AtomicU32, Ordering},
+        atomic::{AtomicBool, AtomicU32, AtomicU64, Ordering},
         mpsc::sync_channel,
         Arc,
     },
@@ -27,6 +27,7 @@ fn err(e: impl std::fmt::Display) -> String {
 mod voice;
 
 struct Track {
+    stop: Arc<AtomicU64>,
     acoustic: bool,
     stream: Option<Box<dyn Send>>,
     output: bool,
@@ -169,6 +170,12 @@ impl Capture {
         Ok(stats)
     }
     pub fn close(&mut self) -> Result<()> {
+        // Native stream teardown may block while the other source keeps
+        // delivering callbacks. Freeze both timelines before touching either.
+        let end = (self.1.elapsed().as_secs_f64() * RATE as f64) as u64;
+        for t in &self.0 {
+            t.stop.store(end, Ordering::Release);
+        }
         let writers: Vec<_> = self
             .0
             .drain(..)
@@ -255,8 +262,11 @@ fn track(
         },
     )
     .map_err(err)?;
-    let writer = thread::spawn(move || write(wav, rx));
+    let stop = Arc::new(AtomicU64::new(u64::MAX));
+    let cutoff = stop.clone();
+    let writer = thread::spawn(move || write_until(wav, rx, &cutoff));
     Ok(Track {
+        stop,
         acoustic,
         stream,
         output,
@@ -404,15 +414,28 @@ fn transient_overruns_do_not_mask_a_disconnect() {
     assert!(!glitch.load(Ordering::Relaxed));
 }
 
+#[cfg(test)]
 fn write<W: std::io::Write + std::io::Seek>(
+    wav: WavWriter<W>,
+    blocks: impl IntoIterator<Item = Block>,
+) -> Result<()> {
+    write_until(wav, blocks, &AtomicU64::new(u64::MAX))
+}
+
+fn write_until<W: std::io::Write + std::io::Seek>(
     mut wav: WavWriter<W>,
     blocks: impl IntoIterator<Item = Block>,
+    stop: &AtomicU64,
 ) -> Result<()> {
     let mut cursor = 0u64;
     let mut phase = 0u64;
     let mut checkpoint = 0;
     let mut previous = 0;
     for (at, rate, pcm) in blocks {
+        let end = stop.load(Ordering::Acquire);
+        if at > end {
+            break;
+        }
         if rate != previous {
             phase = 0;
             previous = rate;
@@ -434,7 +457,7 @@ fn write<W: std::io::Write + std::io::Seek>(
         let threshold = rate as u64 * 1_000_000;
         for sample in pcm {
             phase += increment;
-            while phase >= threshold {
+            while phase >= threshold && cursor < end {
                 wav.write_sample((sample.clamp(-1., 1.) * 32767.) as i16)
                     .map_err(err)?;
                 phase -= threshold;
@@ -444,6 +467,14 @@ fn write<W: std::io::Write + std::io::Seek>(
         if cursor - checkpoint >= RATE as u64 {
             wav.flush().map_err(err)?;
             checkpoint = cursor;
+        }
+    }
+    let end = stop.load(Ordering::Acquire);
+    // Leave a failed source empty so recovery can distinguish it from silence.
+    if cursor > 0 && end != u64::MAX {
+        while cursor < end {
+            wav.write_sample(0i16).map_err(err)?;
+            cursor += 1;
         }
     }
     wav.finalize().map_err(err)
@@ -588,5 +619,39 @@ fn corrects_sustained_drift_in_both_directions() {
             frames.abs_diff(tick(12000)) < 36 * 48,
             "{ppm} ppm: {frames}"
         );
+    }
+}
+
+#[test]
+fn close_excludes_late_audio_and_only_pads_started_tracks() {
+    for active in [true, false] {
+        let mut out = std::io::Cursor::new(Vec::new());
+        let wav = WavWriter::new(
+            &mut out,
+            WavSpec {
+                channels: 1,
+                sample_rate: RATE,
+                bits_per_sample: 16,
+                sample_format: hound::SampleFormat::Int,
+            },
+        )
+        .unwrap();
+        let mut blocks = vec![];
+        if active {
+            blocks.push((2, RATE, vec![0.5; 2]));
+        }
+        blocks.push((6, RATE, vec![-1.; 2]));
+        write_until(wav, blocks, &AtomicU64::new(4)).unwrap();
+        out.set_position(0);
+        let samples = hound::WavReader::new(out)
+            .unwrap()
+            .into_samples::<i16>()
+            .collect::<std::result::Result<Vec<_>, _>>()
+            .unwrap();
+        if active {
+            assert_eq!(samples, [16383, 16383, 0, 0]);
+        } else {
+            assert!(samples.is_empty());
+        }
     }
 }
