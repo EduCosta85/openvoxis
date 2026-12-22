@@ -5,7 +5,7 @@ import {useEffect,useState,useRef} from "react";
 
 import {reconcile,type Item} from "./reconcile";
 type Reply={source?:string;question:string;answer:string;quote:string;model:string};
-type Result={failed?:string[];counts?:Record<string,number>;items:Item[];title:string;tags:string[];answers:Reply[]};
+type Result={consulted?:string[];failed?:string[];counts?:Record<string,number>;items:Item[];title:string;tags:string[];answers:Reply[]};
 type Saved={background?:boolean;proposal?:Result;reviewModel?:string;items:Item[];chat:Reply[];agenda:string;glossary:string};
 const initial:Saved={items:[],chat:[],agenda:"",glossary:""};
 
@@ -14,6 +14,7 @@ export function Assistant({id,pt,transcript,notes,suggest,finish,jump}:{jump?:(a
  const [loaded,setLoaded]=useState(false);
  const [model,setModel]=useState(localStorage.getItem("ollama")||"");
  const [git,setGit]=useState(false);
+ const [categories,setCategories]=useState<string[]>([]);
  const [mcp,setMcp]=useState(false);
  const [status,setStatus]=useState("");
  const active=useRef(0);
@@ -37,7 +38,7 @@ export function Assistant({id,pt,transcript,notes,suggest,finish,jump}:{jump?:(a
  useEffect(()=>{
    const session=++active.current;
    attempted.current=false;batch.current=undefined;
-   setLoaded(false);setData(initial);setDocs([]);setMcp(false);setGit(false);setHistory(false);
+   setLoaded(false);setData(initial);setDocs([]);setMcp(false);setCategories([]);setGit(false);setHistory(false);
    setStatus("");setQuestion("");setProposal(undefined);setAuto(false);setBusy(false);
    invoke<string>("extra",{id,key:"assistant"}).then(s=>{
      if(session!==active.current)return;
@@ -70,12 +71,12 @@ export function Assistant({id,pt,transcript,notes,suggest,finish,jump}:{jump?:(a
        .map((f:{at:number;text:string;description?:string})=>[f.at,f.text,f.description||""]);
      const sources=q&&history?await invoke<[string,string][]>("references",{id,question:q}):[];
      if(job.current!==key){if(active.current===session)finish?.();return;}
-     const response=await invoke<Result>("assistant",{request:{job:key,model,git:!!q&&git,mcp:!!q&&mcp,sources:[...sources,...docs],question:q,transcript,notes,screens,items:q?data.items.filter(item=>!item.hidden&&!item.superseded):[],language:pt?"Portuguese":"English",agenda:data.agenda,glossary:data.glossary}});
+     const response=await invoke<Result>("assistant",{request:{job:key,model,git:!!q&&git,mcp:!!q&&mcp,categories:q?categories:[],sources:[...sources,...docs],question:q,transcript,notes,screens,items:q?data.items.filter(item=>!item.hidden&&!item.superseded):[],language:pt?"Portuguese":"English",agenda:data.agenda,glossary:data.glossary}});
      if(active.current!==session)return;
      if(job.current!==key){finish?.();return;}
      if(q){
-       setGit(false);setMcp(false);
-       setStatus([...Object.entries(response.counts||{}).map(([k,n])=>k+" · "+n),
+       setGit(false);setMcp(false);setCategories([]);
+       setStatus([...(response.consulted||[]),...Object.entries(response.counts||{}).map(([k,n])=>k+" · "+n),
          ...(response.failed||[]).map(k=>k+label(" indisponível"," unavailable"))].join(" / "));
        if(!response.answers.length)throw Error(label("Sem evidência nas fontes","No matching evidence"));
        await save({...data,chat:[...data.chat,...response.answers.map(a=>({...a,model,question:q}))]});
@@ -184,6 +185,11 @@ export function Assistant({id,pt,transcript,notes,suggest,finish,jump}:{jump?:(a
     {!!docs.length&&<button onClick={()=>setDocs([])}>{label("Remover","Remove")} · {docs.map(d=>d[0]).join(", ")}</button>}
     <label><input type="checkbox" checked={git} onChange={e=>setGit(e.target.checked)}/>{label("Escolher repositório Git para esta pergunta","Choose Git repository for this question")}</label>
     <label><input type="checkbox" checked={mcp} onChange={e=>setMcp(e.target.checked)}/>{label("Enviar esta pergunta ao servidor MCP local","Send this question to the local MCP server")}</label>
+    <details>
+      <summary>{label("Enviar esta pergunta via MCP local (stdio)","Send this question using local MCP (stdio)")}</summary>
+      {Object.entries({cards:label("Cartões","Cards"),documents:label("Documentos","Documents"),events:label("Eventos","Events")}).map(([key,title])=>
+        <label key={key}><input type="checkbox" checked={categories.includes(key)} onChange={e=>setCategories(e.target.checked?[...categories,key]:categories.filter(k=>k!==key))}/>{title}</label>)}
+    </details>
     <small role="status">{status}</small>
     <input placeholder={label("Pergunte sobre esta reunião","Ask about this meeting")} value={question} onChange={e=>setQuestion(e.target.value)}/>
     <button disabled={!model||!question.trim()||!transcript} onClick={()=>ask(question.trim())}>{label("Perguntar","Ask")}</button>

@@ -69,6 +69,33 @@ def windows(text,limit=12000):
         start = stop
 
 
+def relevant_sources(question, sources, limit=8):
+    """Rank candidate excerpts locally before spending model calls on them."""
+    words = set(re.findall(r"\w{2,}", question.casefold()))
+    ranked = []
+    seen = set()
+    for title, document in sources[:64]:
+        if not isinstance(document, str):
+            continue
+        lines = document.splitlines()
+        matches = []
+        for i, line in enumerate(lines):
+            count = len(words.intersection(re.findall(r"\w{2,}",line.casefold())))
+            if count:
+                matches.append((count,i))
+        if not matches:
+            continue
+        rows = set()
+        for count,i in sorted(matches,key=lambda pair:-pair[0])[:4]:
+            rows.update(range(max(0,i-1),min(len(lines),i+2)))
+        text = "\n".join(lines[i][:700] for i in sorted(rows))[:3000]
+        if text not in seen:
+            ranked.append((max(score for score,_ in matches),title,text))
+            seen.add(text)
+    ranked.sort(key=lambda triple:-triple[0])
+    return [(name,text) for _,name,text in ranked[:limit]]
+
+
 def respond(data, generate=run):
     transcript = data["transcript"]
     if not transcript.strip():
@@ -77,12 +104,9 @@ def respond(data, generate=run):
     result = {"items": [], "tags": [], "title": "", "answers": []}
     chunks = [("Meeting", fragment) for fragment in windows(transcript)]
     if question:
-        words = set(re.findall(r"\w{4,}", question.casefold()))
-        for title, document in data.get("sources", [])[:25]:
-            matches = [line[:700] for line in document.splitlines()
-                       if words.intersection(re.findall(r"\w{4,}", line.casefold()))]
-            if matches:
-                chunks.append((title, "\n".join(matches)[:3000]))
+        selected = relevant_sources(question,data.get("sources",[]))
+        chunks.extend(selected)
+        result["consulted"] = [name for name,_ in selected]
     for source, part in chunks:
         task = ('Answer the question if supported. JSON {"answer":"","quote":""}. '
                 'Leave both empty when there is no evidence.' if question else

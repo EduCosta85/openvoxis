@@ -55,3 +55,36 @@ class Search(unittest.TestCase):
         data["question"] = "test"
         self.assertEqual(attach_sources(data)["failed"], ["MCP"])
         self.assertEqual(data["sources"], [("Reference", "text")])
+
+    def test_local_stdio_categories_are_isolated(self):
+        from connectors.search import attach_sources
+        import sys
+        script = """
+import sys, json, os
+assert "OPENVOXIS_METADATA_KEY" not in os.environ
+for line in sys.stdin:
+    request=json.loads(line)
+    if 'id' not in request: continue
+    method=request["method"]
+    result={}
+    if method=="tools/list":
+        result={"tools":[{"name":key,"annotations":{"readOnlyHint":key!="search_events"},
+               "inputSchema":{"properties":{"query":{}}}} for key in ("search_cards","search_events")]}
+    if method=="tools/call":
+        assert request["params"]=={"name":"search_cards","arguments":{"query":"Release date?"}}
+        result={"content":[{"type":"text","text":"Release date Friday"}]}
+    print(json.dumps({"id":request["id"],"result":result}),flush=True)
+"""
+        with patch.dict("os.environ", OPENVOXIS_MCP_STDIO=json.dumps([sys.executable,"-I","-c",script]),
+                        OPENVOXIS_METADATA_KEY="private"):
+            data=dict(question="Release date?",transcript="Private meeting",categories=["cards","events","documents"])
+            result=attach_sources(data)
+            self.assertEqual(result["counts"],{"MCP · cards":1})
+            self.assertEqual(result["failed"],["MCP · documents","MCP · events"])
+            self.assertEqual(data["sources"][0][1],"Release date Friday")
+
+    @patch("connectors.search.subprocess.Popen")
+    def test_no_automatic_stdio_search(self, popen):
+        from connectors.search import attach_sources
+        attach_sources(dict(categories=["events"],transcript="meeting"))
+        popen.assert_not_called()

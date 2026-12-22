@@ -139,5 +139,108 @@ def attach_sources(data):
                 hits.extend(found)
             except Exception:
                 status["failed"].append(name)
+    categories = data.get("categories")
+    if isinstance(categories,list) and categories:
+        try:
+            items, counts, errors = stdio_search(question,categories)
+            hits.extend(items)
+            status["counts"].update(counts)
+            status["failed"].extend(errors)
+        except Exception:
+            status["failed"].append("MCP stdio")
     data["sources"] = hits + data.get("sources", [])
     return status
+
+
+def stdio_search(question, categories):
+    """Use one explicitly configured local process, with at most three read-only calls."""
+    import queue
+    import threading
+    choices = {
+        "cards": ("search_cards", "cards_search"),
+        "documents": ("search_documents", "search_docs", "documents_search"),
+        "events": ("search_events", "events_search"),
+    }
+    requested = [key for key in choices if key in categories]
+    if not requested:
+        raise ValueError("No valid source selected")
+    argv = json.loads(os.environ["OPENVOXIS_MCP_STDIO"])
+    if (not isinstance(argv, list) or not argv or not all(isinstance(s,str) for s in argv)
+            or not Path(argv[0]).is_absolute() or not Path(argv[0]).is_file()
+            or Path(argv[0]).suffix.lower() in {".bat",".cmd"}):
+        raise ValueError("Expected an absolute MCP executable path")
+    env = {k:v for k,v in os.environ.items() if k.upper() in
+           {"HOME","PATH","TEMP","TMP","TMPDIR","SYSTEMROOT","USERPROFILE","LANG","LOCALAPPDATA","APPDATA"}}
+    proc = subprocess.Popen(argv, stdin=subprocess.PIPE, stdout=subprocess.PIPE,
+                            stderr=subprocess.DEVNULL, env=env, cwd=str(Path.home()))
+    messages = queue.Queue(maxsize=32)
+
+    def receive():
+        try:
+            for _ in range(32):
+                line = proc.stdout.readline(512001)
+                if not line or len(line)>512000:
+                    break
+                messages.put_nowait(json.loads(line))
+        except (ValueError, OSError, queue.Full):
+            pass
+        finally:
+            if not messages.full():
+                messages.put_nowait(None)
+
+    def rpc(method, params, ident=None):
+        req = {"jsonrpc":"2.0","method":method,"params":params}
+        if ident is not None:
+            req["id"] = ident
+        proc.stdin.write((json.dumps(req)+"\n").encode())
+        proc.stdin.flush()
+        if ident is None:
+            return
+        while True:
+            msg = messages.get(timeout=5)
+            if not isinstance(msg,dict):
+                raise ValueError("Unexpected MCP reply")
+            if msg.get("id")==ident:
+                if "result" not in msg:
+                    raise ValueError("MCP request failed")
+                return msg["result"]
+
+    reader = threading.Thread(target=receive,daemon=True)
+    reader.start()
+    try:
+        rpc("initialize", {"protocolVersion":"2025-06-18","capabilities":{},
+            "clientInfo":{"name":"OpenVoxis","version":"0.1.0"}},1)
+        rpc("notifications/initialized",{})
+        tools = rpc("tools/list",{},2)["tools"]
+        allowed = {t["name"] for t in tools if t.get("annotations",{}).get("readOnlyHint") is True
+                   and "query" in t.get("inputSchema",{}).get("properties",{})
+                   and set(t["inputSchema"].get("required",[])) <= {"query"}}
+        hits = []
+        failed = []
+        counts = {}
+        for ident,category in enumerate(requested,3):
+            name = next((tool for tool in choices[category] if tool in allowed),None)
+            label = "MCP · "+category
+            if not name:
+                failed.append(label)
+                continue
+            try:
+                reply = rpc("tools/call",{"name":name,"arguments":{"query":question[:500]}},ident)
+                if reply.get("isError"):
+                    raise ValueError("Lookup failed")
+                items = [item["text"][:3000] for item in reply.get("content",[])[:3]
+                         if item.get("type")=="text" and isinstance(item.get("text"),str)]
+                counts[label] = len(items)
+                hits.extend((f"{label} #{index+1}",text) for index,text in enumerate(items))
+            except (ValueError, OSError, queue.Empty):
+                failed.append(label)
+        return hits, counts, failed
+    finally:
+        proc.stdin.close()
+        try:
+            proc.wait(timeout=0.5)
+        except subprocess.TimeoutExpired:
+            proc.kill()
+            proc.wait()
+        reader.join(timeout=1)
+        proc.stdout.close()

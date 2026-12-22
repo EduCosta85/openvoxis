@@ -11,3 +11,11 @@ Install Git on PATH. Choose the root of a trusted repository in the native picke
 Set OPENVOXIS_MCP_PORT in the environment of the desktop process before launch. Use a trusted Streamable HTTP server at 127.0.0.1 on that port at /mcp. The client requests protocol 2025-06-18 and accepts search or memory_query with a query field and readOnlyHint set to true. It supports JSON and finite event streams with single-line JSON data. Up to four text results are considered.
 
 The only tool argument is the first 500 characters of the typed question. Transcripts, prior messages and Git results stay out of the MCP request. The server controls logging, outbound access and actual tool behavior. The read-only annotation is a declaration by that server. Leave MCP disabled if unsure.
+
+## Cards, documents and events
+
+Configure OPENVOXIS_MCP_STDIO as a JSON array containing an absolute path to a trusted local MCP executable followed by its fixed arguments. Example on macOS: `["/opt/homebrew/bin/example-mcp", "serve"]`. Only the process environment can select the executable. Use an actual installed server in place of the example. The client passes a limited environment with system paths and home directory information. Your server may have its own credentials or network access.
+
+Select categories per question. The server must speak newline-delimited MCP JSON-RPC over standard input and output. Supported read-only names are search_cards or cards_search, search_documents, search_docs or documents_search, and search_events or events_search. Each tool must advertise readOnlyHint and accept a query string with no additional required arguments. Up to one lookup is made per selected category. Only the first 500 characters of the question are sent to these tools. Unavailable categories are reported individually.
+
+External excerpts from all enabled sources are ranked locally by matching question terms. At most eight distinct excerpts go to the model alongside the meeting. A result is displayed only when supported by a literal quote from the corresponding excerpt. The quote check does not establish that the model's interpretation is correct.

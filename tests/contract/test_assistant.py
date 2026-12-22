@@ -33,3 +33,12 @@ class Evidence(unittest.TestCase):
         self.assertEqual("".join(chunks),text)
         self.assertTrue(chunks[1].startswith("[01:00] ship"))
         self.assertLessEqual(max(map(len,chunks)),12000)
+
+    def test_context_budget_prioritizes_specific_sources(self):
+        from workers.assistant.local import relevant_sources
+        entries=[(str(i),"release schedule "+str(i)) for i in range(12)]
+        entries += [("specific","Product release schedule\nFriday"),("duplicate","Product release schedule\nFriday")]
+        hits=relevant_sources("product release schedule",entries)
+        self.assertEqual(len(hits),8)
+        self.assertEqual(hits[0],entries[-2])
+        self.assertEqual(sum("Friday" in text for _,text in hits),1)
