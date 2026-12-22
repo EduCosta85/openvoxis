@@ -11,3 +11,5 @@ O áudio permanece local até confirmação de exclusão. O primeiro processamen
 ## Fontes por pergunta
 
 No assistente, marque Git para escolher a raiz de um repositório confiável. A busca lê a versão dos arquivos no índice. Os filtros podem deixar passar segredos. Para MCP, configure OPENVOXIS_MCP_PORT antes de iniciar o aplicativo e marque a opção de envio da pergunta. O servidor local recebe até 500 caracteres da pergunta e pode registrar ou encaminhar o conteúdo. Consulte os [detalhes de configuração](connectors.md). Citações e nomes de arquivos podem aparecer no histórico e no relatório exportado.
+
+Se ativar a coleta automática durante a gravação, a primeira abertura da reunião com a transcrição final dispara uma revisão usando o modelo escolhido. O assistente mantém as edições e descarta duplicatas pela categoria e pela citação normalizada. Se a revisão falhar, você pode tentar de novo pelo botão de coleta ou desativar a revisão pendente. Confira as citações sinalizadas antes de compartilhar o relatório.

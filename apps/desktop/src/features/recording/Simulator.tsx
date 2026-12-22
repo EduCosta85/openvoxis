@@ -185,7 +185,7 @@ export function Simulator() {
       {warning&&<aside>{warning}</aside>}
       {text&&<pre className="live">{text}</pre>}
       <Screens id={active.id} pt={pt} at={(active.duration_ms+tick)/1000}/>
-      <Assistant id={active.id} pt={pt} transcript={text} notes={active.notes}/>
+      <Assistant key={active.id} id={active.id} pt={pt} transcript={text} notes={active.notes}/>
     </div>}
     <Voices profiles={profiles} pt={pt} refresh={(p,merged)=>{
       setProfiles(p);
@@ -304,7 +304,7 @@ function Tracks({row,pt,update,locked,remove}:{locked:boolean;remove:()=>void;ro
     </label>)}
     {!!paths.length&&!pending&&!locked&&<Retention key={row.transcript.length} id={id} pt={pt} onDeleted={()=>{pause();players.current=[];setPaths([])}}/>}
     <Screens id={id} pt={pt} at={at} jump={paths.length?t=>void play(t):undefined}/>
-    <Assistant id={id} pt={pt} transcript={row.transcript} notes={draft.notes}
+    <Assistant key={id} id={id} pt={pt} transcript={row.transcript} notes={draft.notes}
       suggest={(title,tags)=>setDraft({...draft,title:title||draft.title,tags:tags||draft.tags})}/>
     <div className="fields">
       <label>{pt?"Título":"Title"}<input value={draft.title} onChange={e=>setDraft({...draft,title:e.target.value})}/></label>

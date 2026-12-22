@@ -4,7 +4,7 @@ import {useEffect,useState,useRef} from "react";
 type Item={kind:string;text:string;quote:string;owner:string;done?:boolean;hidden?:boolean};
 type Reply={source?:string;question:string;answer:string;quote:string;model:string};
 type Result={failed?:string[];counts?:Record<string,number>;items:Item[];title:string;tags:string[];answers:Reply[]};
-type Saved={items:Item[];chat:Reply[];agenda:string;glossary:string};
+type Saved={reviewModel?:string;items:Item[];chat:Reply[];agenda:string;glossary:string};
 const initial:Saved={items:[],chat:[],agenda:"",glossary:""};
 
 export function Assistant({id,pt,transcript,notes,suggest}:{id:string;pt:boolean;transcript:string;notes:string;suggest?:(title:string,tags:string)=>void}){
@@ -19,6 +19,7 @@ export function Assistant({id,pt,transcript,notes,suggest}:{id:string;pt:boolean
  const [models,setModels]=useState<string[]>([]);
  const [docs,setDocs]=useState<[string,string][]>([]);
  const [auto,setAuto]=useState(false);
+ const attempted=useRef(false);
  const last=useRef("");
  const [question,setQuestion]=useState("");
  const [busy,setBusy]=useState(false);
@@ -27,11 +28,19 @@ export function Assistant({id,pt,transcript,notes,suggest}:{id:string;pt:boolean
  const label=(a:string,b:string)=>pt?a:b;
  useEffect(()=>{
    const session=++active.current;
+   attempted.current=false;last.current="";
    setLoaded(false);setData(initial);setDocs([]);setMcp(false);setGit(false);setHistory(false);
    setStatus("");setQuestion("");setProposal(undefined);setAuto(false);setBusy(false);
    invoke<string>("extra",{id,key:"assistant"}).then(s=>{
      if(session!==active.current)return;
-     if(s)setData(JSON.parse(s));
+     if(s){
+       const saved:Saved=JSON.parse(s);
+       setData(saved);
+       if(saved.reviewModel){
+         setModel(saved.reviewModel);
+         setAuto(!suggest);
+       }
+     }
      setLoaded(true);
    }).catch(e=>setError(String(e)));
    return ()=>{active.current++};
@@ -62,11 +71,16 @@ export function Assistant({id,pt,transcript,notes,suggest}:{id:string;pt:boolean
        setProposal(response);
        const key=(item:Item)=>item.kind+"|"+item.quote.toLowerCase().replace(/\s+/g," ").trim();
        const seen=new Set(data.items.map(key));
-       await save({...data,items:[...data.items,...response.items.filter(x=>{if(seen.has(key(x)))return false;seen.add(key(x));return true})]});
+       await save({...data,reviewModel:suggest?undefined:data.reviewModel,items:[...data.items,...response.items.filter(x=>{if(seen.has(key(x)))return false;seen.add(key(x));return true})]});
      }
-   }catch(e){setError(String(e))}
+   }catch(e){if(active.current===session)setError(String(e))}
    finally{if(active.current===session)setBusy(false)}
  }
+ useEffect(()=>{
+   if(!suggest||!loaded||busy||!transcript.trim()||!data.reviewModel||attempted.current)return;
+   attempted.current=true;
+   void ask("");
+ },[loaded,busy,transcript,data.reviewModel,suggest]);
  const pulse=useRef(()=>{});
  pulse.current=()=>{
    if(!auto||busy||!loaded||!model||!transcript||transcript===last.current)return;
@@ -95,10 +109,15 @@ export function Assistant({id,pt,transcript,notes,suggest}:{id:string;pt:boolean
     <button onClick={exportMeeting}>{label("Exportar relatório HTML","Export HTML report")}</button>
     <button onClick={()=>invoke<string[]>("assistant",{request:{listModels:true}}).then(setModels).catch(e=>setError(String(e)))}>{label("Listar modelos do Ollama","List Ollama models")}</button>
     <datalist id={"models-"+id}>{models.map(m=><option key={m} value={m}/>)}</datalist>
-    <label>{label("Modelo","Model")}<input list={"models-"+id} value={model} onChange={e=>setModel(e.target.value)}/></label>
+    <label>{label("Modelo","Model")}<input list={"models-"+id} value={model} disabled={auto} onChange={e=>setModel(e.target.value)}/></label>
     <label>{label("Pauta","Agenda")}<textarea value={data.agenda} onChange={e=>setData({...data,agenda:e.target.value})} onBlur={()=>save(data)}/></label>
     <label>{label("Glossário","Glossary")}<input value={data.glossary} onChange={e=>setData({...data,glossary:e.target.value})} onBlur={()=>save(data)}/></label>
-    {!suggest&&<label><input type="checkbox" checked={auto} disabled={!model} onChange={e=>setAuto(e.target.checked)}/>{label("Coletar a cada minuto enquanto houver falas novas","Collect every minute when new speech is available")}</label>}
+    {!suggest&&<label><input type="checkbox" checked={auto} disabled={!model} onChange={e=>{
+      const enabled=e.target.checked;
+      setAuto(enabled);
+      void save({...data,reviewModel:enabled?model:undefined});
+    }}/>{label("Coletar novas falas a cada minuto e revisar ao abrir a transcrição final","Collect new speech every minute and review on opening the final transcript")}</label>}
+    {suggest&&data.reviewModel&&<button onClick={()=>save({...data,reviewModel:undefined})}>{label("Desativar revisão pendente","Disable pending review")}</button>}
     <button disabled={!model||!transcript} onClick={()=>ask("")}>{label("Coletar tarefas, decisões e perguntas","Collect tasks, decisions and questions")}</button>
     {proposal&&suggest&&<button onClick={()=>suggest(proposal.title,proposal.tags.join(", "))}>{label("Usar sugestão","Use suggestion")} · {proposal.title} · {proposal.tags.join(", ")}</button>}
     {data.items.map((x,i)=>x.hidden?null:<div key={i}>
