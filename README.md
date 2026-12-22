@@ -58,3 +58,7 @@ OpenVoxis is licensed under the [Apache License, Version 2.0](LICENSE). Third-pa
 ### Optional sources for chat
 
 Select Git or MCP for an individual question. Those choices start off and reset after a response. Automatic collection skips both. [Source setup and privacy](docs/connectors.md).
+
+## Preview packages
+
+Maintainers can run **Desktop preview packages** manually in Actions on a reviewed commit. It builds optimized macOS and Windows packages with a commit ID and checksums. Download the matching artifact from the workflow run. Read [preview installation and limitations](docs/preview.md) before testing. The workflow never publishes a release.
