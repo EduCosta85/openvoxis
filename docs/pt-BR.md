@@ -102,3 +102,5 @@ Em Diagnóstico local, o ajuste opcional de maiúsculas e minúsculas considera 
 O texto ao vivo usa trechos de pelo menos 3,5 segundos e uma janela de até 17,5 segundos. A mesma fala pode receber um nome ou correção posterior. O assistente procura manter as edições manuais quando a citação muda. As identificações ao vivo são provisórias.
 
 Se uma trilha contiver fala sem idioma confiável, a transcrição anterior permanece. Em Detalhes e anotações, selecione o idioma desta tentativa e transcreva novamente. Isso não muda o padrão da reunião. Em Diagnóstico local, o atraso de cada canal representa o áudio acumulado entre a leitura da janela e o fim do processamento. O traço indica uma medição indisponível.
+
+Para nomear uma voz identificada, use **Nomear locutor** ao lado da fala. Salvar altera o nome do perfil em todas as reuniões. Rótulos de canal como mic e system não são perfis de voz.

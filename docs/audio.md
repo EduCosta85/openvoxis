@@ -21,3 +21,9 @@ For an end-to-end smoke test, pass a local CTranslate2 model directory and a syn
 ## Clock drift
 
 The writer compares block onset with the shared monotonic clock, ignores 15 ms of jitter and limits ongoing correction to 500 ppm. A missing interval over 100 ms is still filled with silence. The regression test simulates both directions at 400 ppm over two minutes, switching between 16 and 44.1 kHz. A separate one-hour synthetic writer check at 100 ppm with 16, 44.1 and 48 kHz segments ended within 20 ms of the reference in each direction. Physical devices, callback stalls and suspension still need independent checks.
+
+## Multiple speakers across meetings
+
+With the CPU and voices extras installed, prepare six consented or synthetic mono PCM16 WAV files at 48 kHz. Name them `0-0.wav`, `1-0.wav`, `2-0.wav`, `0-1.wav`, `1-1.wav` and `2-1.wav`. The first number identifies the speaker and the second identifies the take. Use different sentences for each take, each lasting 5 to 11 seconds. Keep clips outside source control.
+
+Run `python tests/voice_replay.py CLIPS_DIR WHISPER_DIR VOICE_MODELS_DIR` with Portuguese speech or add `--language en` for English. The test mixes two tracks with overlapping speech, passes the first meeting's profile vectors to the second and checks the number and order of identities. It never reads the desktop voice library. This small regression does not establish accuracy for a shared microphone, acoustic echo or a population of real participants.

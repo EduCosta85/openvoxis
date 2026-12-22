@@ -13,10 +13,15 @@ let cancel,activeKey;
 Object.defineProperty(w.navigator,"language",{value:"en-US"});
 const broken=process.argv.includes("--broken");
 const doc=w.document;
+const speaker="voice-"+"a".repeat(32);
+let speakerName="Sam";
 let counter=0;
 w.navigator.clipboard={writeText:async v=>{copied=v}};
 w.__TAURI_INTERNALS__={convertFileSrc:path=>"file://"+path,transformCallback:()=>++counter,invoke:async(cmd,a={})=>{
  switch(cmd){
+  case "voice_bank":
+    if(a.id){assert.equal(a.id,speaker);speakerName=a.name}
+    return [[speaker,speakerName]];
   case "queue_state":return queued&&row?.status==="completed"?[[row.id,0]]:[];
   case "transcribe":
     assert.ok(a.key);
@@ -33,7 +38,7 @@ w.__TAURI_INTERNALS__={convertFileSrc:path=>"file://"+path,transformCallback:()=
      row={id:"dd83e3ab-1360-4040-b3c8-19ce3afe398e",title:"Synthetic",status:"running",tags:"",notes:"",transcript:"",duration_ms:0,started_ms:Date.now()};
      extras.assistant=JSON.stringify({...plan,covered:[],items:[],chat:[]});
     }
-    if(a.action==="stop")row={...row,status:"completed",duration_ms:62000,transcript:"[00:00] Sam: Hello\n[00:03] Sam: Welcome\n[00:08] Lee: Thanks"};
+    if(a.action==="stop")row={...row,status:"completed",duration_ms:62000,transcript:"[00:00] "+speaker+": Hello\n[00:03] "+speaker+": Welcome\n[00:08] Lee: Thanks"};
     return row?[row]:[];
   case "tracks":return row.status==="running"?["mic.wav"]:[];
   case "extra":if(a.value!==undefined)extras[a.key]=a.value;return extras[a.key]||"";
@@ -78,7 +83,11 @@ async function run(){
    return;
  }
  await click(find("summary","Details and notes"));
- await click(find("button","Copy block"));assert.match(copied,/Hello\n.*Welcome/);
+ await click(find("button","Name speaker"));
+ await input(find("label","Name across all meetings").querySelector("input"),"Renamed");
+ await click(find("button","Save name"));
+ assert.equal(speakerName,"Renamed");
+ await click(find("button","Copy block"));assert.match(copied,/Renamed: Hello/);assert.match(copied,/Hello\n.*Welcome/);
  await click(find("summary","Assistant and chat"));
  await click(find("label","Open report").querySelector("input"));
  await click(find("button","Export HTML"));

@@ -82,3 +82,20 @@ class Transcription(unittest.TestCase):
         self.assertNotEqual(first,visible[0][0])
         self.assertEqual(snapshots.update({"mic":[(1.2,"mic","revised","#1")],"system":[]})[0][0],first)
         self.assertNotEqual(snapshots.update({"mic":[(5,"mic","revised")]})[0][0],first)
+
+    def test_short_continuations_use_the_aligned_speaker_window(self):
+        model = Mock()
+        model.transcribe.return_value = ([
+            SimpleNamespace(start=0, end=5, text="Please update"),
+            SimpleNamespace(start=5.05, end=5.9, text="the report."),
+            SimpleNamespace(start=6, end=7, text="Yes."),
+            SimpleNamespace(start=14, end=17, text="And the"),
+            SimpleNamespace(start=19, end=20, text="timeline"),
+        ], None)
+        voices = Mock()
+        voices.label.side_effect = ["A", "B", "A", "C"]
+        result = transcript(model, [Path("mic.wav")], voices=voices)
+        self.assertTrue(model.transcribe.call_args.kwargs["word_timestamps"])
+        self.assertEqual(voices.label.call_args_list[0].args, (Path("mic.wav"),0,5.9))
+        self.assertEqual(result.splitlines(), ["[00:00] A: Please update the report.",
+                         "[00:06] B: Yes.", "[00:14] A: And the", "[00:19] C: timeline"])

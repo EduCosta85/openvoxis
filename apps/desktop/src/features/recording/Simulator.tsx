@@ -354,11 +354,11 @@ export function Simulator() {
       <time>{row.starred && "★ "}{row.title && row.title+" · "}{new Date(row.started_ms).toLocaleString(lang,{timeZone:zone||undefined})}</time>
       <span>{row.status === "interrupted" && !row.duration_ms ? "—" : duration(row.duration_ms)}</span>
       <b>{t[row.status]}</b>
-    </article><Tracks reviewing={review===row.id} row={{...row,transcript:showNames(row.transcript,profiles)}} pt={pt} locked={!!job||review===row.id||!!active} remove={()=>setRows(prev=>prev.filter(r=>r.id!==row.id))} update={patch=>setRows(current=>current.map(item=>item.id===row.id?{...item,...patch}:item))}/></div>)}
+    </article><Tracks raw={row.transcript} profiles={profiles} refresh={setProfiles} reviewing={review===row.id} row={{...row,transcript:showNames(row.transcript,profiles)}} pt={pt} locked={!!job||review===row.id||!!active} remove={()=>setRows(prev=>prev.filter(r=>r.id!==row.id))} update={patch=>setRows(current=>current.map(item=>item.id===row.id?{...item,...patch}:item))}/></div>)}
   </main>;
 }
 
-function Tracks({row,pt,update,locked,remove,reviewing}:{reviewing:boolean;locked:boolean;remove:()=>void;row:Session;pt:boolean;update:(patch:Partial<Session>)=>void}) {
+function Tracks({raw,profiles,refresh,row,pt,update,locked,remove,reviewing}:{raw:string;profiles:Profiles;refresh:(v:Profiles)=>void;reviewing:boolean;locked:boolean;remove:()=>void;row:Session;pt:boolean;update:(patch:Partial<Session>)=>void}) {
   const {id}=row;
   const players = useRef<HTMLAudioElement[]>([]);
   const [at,setAt]=useState(0);
@@ -401,7 +401,18 @@ function Tracks({row,pt,update,locked,remove,reviewing}:{reviewing:boolean;locke
   useEffect(()=>{void invoke<string[]>("tracks",{id}).then(setPaths).catch(e=>setMessage(String(e)))},[id]);
   const [opened,setOpened]=useState(false);
   const [frames,setFrames]=useState<Frame[]>([]);
-  const moments=useMemo(()=>opened?timeline(row.transcript,draft.notes,frames):[],[opened,row.transcript,draft.notes,frames]);
+  const moments=useMemo(()=>opened?timeline(raw,draft.notes,frames):[],[opened,raw,draft.notes,frames]);
+  const [rename,setRename]=useState<{first:number;key:string;name:string}>();
+  async function renameSpeaker(){
+    if(!rename||!rename.name.trim())return;
+    setPending(true);
+    try{
+      refresh(await voices({id:rename.key,name:rename.name}));
+      setRename(undefined);
+      setMessage(pt?"Nome atualizado em todas as reuniões":"Name updated across meetings");
+    }catch(e){setMessage(String(e))}
+    finally{setPending(false)}
+  }
   const [limit,setLimit]=useState(()=>[1,3,6,10].includes(Number(localStorage.getItem("turn-limit")))?Number(localStorage.getItem("turn-limit")):6);
   const blocks=useMemo(()=>groupTurns(moments,limit),[moments,limit]);
   const current=currentSpeech(moments,at);
@@ -511,15 +522,22 @@ function Tracks({row,pt,update,locked,remove,reviewing}:{reviewing:boolean;locke
         {[1,3,6,10].map(n=><option key={n}>{n}</option>)}
       </select></label>
       {blocks.map(({first,parts,speaker})=>{
-        const lines=parts.map(m=>m.kind==="screen"?m.frame.text+" "+(m.frame.description||""):m.line);
+        const lines=parts.map(m=>m.kind==="screen"?m.frame.text+" "+(m.frame.description||""):m.kind==="speech"?showNames(m.line,profiles):m.line);
         if(!lines.some(line=>line.toLowerCase().includes(find.trim().toLowerCase())))return null;
         return <div key={first} className={parts.length>1?"turn":undefined} data-current={current>=first&&current<first+parts.length}>
-          {parts.length>1&&<header><strong>{speaker}</strong> · {parts.length} <button onClick={()=>copy(lines.join("\n"))}>{pt?"Copiar bloco":"Copy block"}</button></header>}
+          {speaker&&profiles[speaker]&&/^voice-[0-9a-f]{32}$/.test(speaker)&&(
+            rename?.first===first&&rename.key===speaker?<form className="filters" onSubmit={e=>{e.preventDefault();void renameSpeaker()}}>
+              <label>{pt?"Nome em todas as reuniões":"Name across all meetings"} <input maxLength={80} value={rename.name} onChange={e=>setRename({...rename,name:e.target.value})}/></label>
+              <button disabled={locked||pending||!rename.name.trim()}>{pt?"Salvar nome":"Save name"}</button>
+              <button type="button" onClick={()=>setRename(undefined)}>{pt?"Cancelar":"Cancel"}</button>
+            </form>:<button disabled={locked||pending} onClick={()=>setRename({first,key:speaker,name:profiles[speaker]})}>{pt?"Nomear locutor":"Name speaker"} · {profiles[speaker]}</button>
+          )}
+          {parts.length>1&&<header><strong>{speaker&&profiles[speaker]||speaker}</strong> · {parts.length} <button onClick={()=>copy(lines.join("\n"))}>{pt?"Copiar bloco":"Copy block"}</button></header>}
           {parts.map((m,i)=>m.kind==="screen"?
             <ScreenCard key={i} frame={m.frame} pt={pt} jump={paths.length?t=>void play(t):undefined}/>:
             <div key={i} className="moment"><button className={"utterance "+m.kind} aria-current={current===first+i?"time":undefined}
-              disabled={!paths.length} onClick={()=>void play(m.at)}>{m.kind==="note"?"★ ":""}{m.line}</button>
-              <button onClick={()=>copy(m.line)}>{pt?"Copiar":"Copy"}</button>
+              disabled={!paths.length} onClick={()=>void play(m.at)}>{m.kind==="note"?"★ ":""}{lines[i]}</button>
+              <button onClick={()=>copy(lines[i])}>{pt?"Copiar":"Copy"}</button>
               {m.kind==="speech"&&<button onClick={()=>annotate(m.at)}>{pt?"Anotar":"Add note"}</button>}
             </div>)}
         </div>

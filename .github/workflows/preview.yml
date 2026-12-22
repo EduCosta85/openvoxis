@@ -45,6 +45,10 @@ jobs:
           Copy-Item $files[0].FullName preview/OpenVoxis-Windows.exe
           $hash = (Get-FileHash preview/OpenVoxis-Windows.exe -Algorithm SHA256).Hash.ToLower()
           "$hash  OpenVoxis-Windows.exe" | Set-Content preview/SHA256SUMS -Encoding ascii
+      - name: Check packaged app startup and offline crash recovery
+        env:
+          RUNNER_ENVIRONMENT: ${{ runner.environment }}
+        run: uv run --locked python tests/preview_startup.py
       - shell: bash
         run: |
           cp LICENSE docs/preview.md preview/

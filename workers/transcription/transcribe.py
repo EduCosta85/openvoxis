@@ -71,6 +71,27 @@ def merge(turns):
         yield f"[{int(at)//60:02d}:{int(at)%60:02d}] {name}: {text}"
 
 
+def aligned_turns(segments):
+    """Attach a short continuation to an unfinished sentence on the same track."""
+    from types import SimpleNamespace
+    pending = None
+    for segment in segments:
+        if not segment.text.strip():
+            continue
+        if (pending and 0 <= segment.start - pending.end <= 0.25
+                and segment.end - segment.start < 1.6
+                and not pending.text.rstrip().endswith((".", "?", "!", "…"))
+                and not segment.text.lstrip().startswith(("-", "—"))):
+            pending = SimpleNamespace(start=pending.start, end=segment.end,
+                                      text=pending.text.rstrip()+" "+segment.text.strip())
+        else:
+            if pending:
+                yield pending
+            pending = segment
+    if pending:
+        yield pending
+
+
 def transcript(model, paths, voices=None, heard=None, detect=False, durations=None):
     if durations is None:
         durations = {}
@@ -88,11 +109,11 @@ def transcript(model, paths, voices=None, heard=None, detect=False, durations=No
         voice_seconds = 0.0
         started = perf_counter()
         progress("decode", path.stem)
-        segments, info = model.transcribe(str(path), language=language, vad_filter=True,
+        segments, info = model.transcribe(str(path), language=language, vad_filter=True, word_timestamps=True,
             vad_parameters={"min_silence_duration_ms": int(os.getenv("OPENVOXIS_SILENCE", "2000"))},
                                        condition_on_previous_text=False)
         last = -1
-        for segment in segments:
+        for segment in aligned_turns(segments) if voices else segments:
             second = int(getattr(segment, "end", 0))
             if second > last:
                 progress("voices" if voices else "decode", path.stem, second, getattr(info, "duration", 0))
