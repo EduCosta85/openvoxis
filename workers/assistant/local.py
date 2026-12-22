@@ -66,7 +66,7 @@ def respond(data, generate=run):
     chunks = [("Meeting", transcript[i:i+12000]) for i in range(0, len(transcript), 12000)]
     if question:
         words = set(re.findall(r"\w{4,}", question.casefold()))
-        for title, document in data.get("sources", [])[:16]:
+        for title, document in data.get("sources", [])[:25]:
             matches = [line[:700] for line in document.splitlines()
                        if words.intersection(re.findall(r"\w{4,}", line.casefold()))]
             if matches:
@@ -108,4 +108,5 @@ if __name__ == "__main__":
         print(json.dumps([m["name"] for m in json.loads(client.getresponse().read())["models"]
                           if not m.get("remote_host") and "cloud" not in m["name"].lower()]))
     else:
-        print(json.dumps(respond(data)))
+        status = attach_sources(data) if "attach_sources" in globals() else {}
+        print(json.dumps({**respond(data), **status}))

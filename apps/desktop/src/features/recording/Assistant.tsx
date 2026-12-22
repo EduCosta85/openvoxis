@@ -3,7 +3,7 @@ import {useEffect,useState,useRef} from "react";
 
 type Item={kind:string;text:string;quote:string;owner:string;done?:boolean;hidden?:boolean};
 type Reply={source?:string;question:string;answer:string;quote:string;model:string};
-type Result={items:Item[];title:string;tags:string[];answers:Reply[]};
+type Result={failed?:string[];counts?:Record<string,number>;items:Item[];title:string;tags:string[];answers:Reply[]};
 type Saved={items:Item[];chat:Reply[];agenda:string;glossary:string};
 const initial:Saved={items:[],chat:[],agenda:"",glossary:""};
 
@@ -11,6 +11,10 @@ export function Assistant({id,pt,transcript,notes,suggest}:{id:string;pt:boolean
  const [data,setData]=useState(initial);
  const [loaded,setLoaded]=useState(false);
  const [model,setModel]=useState(localStorage.getItem("ollama")||"");
+ const [git,setGit]=useState(false);
+ const [mcp,setMcp]=useState(false);
+ const [status,setStatus]=useState("");
+ const active=useRef(0);
  const [history,setHistory]=useState(false);
  const [models,setModels]=useState<string[]>([]);
  const [docs,setDocs]=useState<[string,string][]>([]);
@@ -22,10 +26,15 @@ export function Assistant({id,pt,transcript,notes,suggest}:{id:string;pt:boolean
  const [proposal,setProposal]=useState<Result>();
  const label=(a:string,b:string)=>pt?a:b;
  useEffect(()=>{
+   const session=++active.current;
+   setLoaded(false);setData(initial);setDocs([]);setMcp(false);setGit(false);setHistory(false);
+   setStatus("");setQuestion("");setProposal(undefined);setAuto(false);setBusy(false);
    invoke<string>("extra",{id,key:"assistant"}).then(s=>{
+     if(session!==active.current)return;
      if(s)setData(JSON.parse(s));
      setLoaded(true);
    }).catch(e=>setError(String(e)));
+   return ()=>{active.current++};
  },[id]);
  async function save(next:Saved){
    setData(next);
@@ -33,24 +42,30 @@ export function Assistant({id,pt,transcript,notes,suggest}:{id:string;pt:boolean
    catch(e){setError(String(e))}
  }
  async function ask(q:string){
-   setBusy(true);setError("");
+   const session=active.current;
+   setBusy(true);setError("");setStatus("");
    try{
      localStorage.setItem("ollama",model);
      const screens=JSON.parse(await invoke<string>("extra",{id,key:"screens"})||"[]")
        .map((f:{at:number;text:string})=>[f.at,f.text]);
      const sources=q&&history?await invoke<[string,string][]>("references",{id,question:q}):[];
-     const response=await invoke<Result>("assistant",{request:{model,sources:[...sources,...docs],question:q,transcript,notes,screens,language:pt?"Portuguese":"English",agenda:data.agenda,glossary:data.glossary}});
+     const response=await invoke<Result>("assistant",{request:{model,git:!!q&&git,mcp:!!q&&mcp,sources:[...sources,...docs],question:q,transcript,notes,screens,language:pt?"Portuguese":"English",agenda:data.agenda,glossary:data.glossary}});
+     if(active.current!==session)return;
      if(q){
-       if(!response.answers.length)throw Error(label("Sem evidência na transcrição","No matching transcript evidence"));
+       setGit(false);setMcp(false);
+       setStatus([...Object.entries(response.counts||{}).map(([k,n])=>k+" · "+n),
+         ...(response.failed||[]).map(k=>k+label(" indisponível"," unavailable"))].join(" / "));
+       if(!response.answers.length)throw Error(label("Sem evidência nas fontes","No matching evidence"));
        await save({...data,chat:[...data.chat,...response.answers.map(a=>({...a,model,question:q}))]});
        setQuestion("");
      }else{
        setProposal(response);
-       const seen=new Set(data.items.map(x=>x.quote));
-       await save({...data,items:[...data.items,...response.items.filter(x=>!seen.has(x.quote))]});
+       const key=(item:Item)=>item.kind+"|"+item.quote.toLowerCase().replace(/\s+/g," ").trim();
+       const seen=new Set(data.items.map(key));
+       await save({...data,items:[...data.items,...response.items.filter(x=>{if(seen.has(key(x)))return false;seen.add(key(x));return true})]});
      }
    }catch(e){setError(String(e))}
-   finally{setBusy(false)}
+   finally{if(active.current===session)setBusy(false)}
  }
  const pulse=useRef(()=>{});
  pulse.current=()=>{
@@ -69,7 +84,7 @@ export function Assistant({id,pt,transcript,notes,suggest}:{id:string;pt:boolean
  async function exportMeeting(){
    const content=[data.agenda,...data.items.filter(x=>!x.hidden).map(x=>
      (x.done?"[x] ":"[ ] ")+x.kind+" · "+x.text+" · "+x.owner+"\n“"+x.quote+"”"),
-     notes,transcript,...data.chat.map(x=>[x.question,x.answer,x.quote,x.model].join("\n"))
+     notes,transcript,...data.chat.map(x=>[x.question,x.answer,x.quote,x.source||"Meeting",x.model].join("\n"))
    ].filter(Boolean).join("\n\n");
    try{await invoke("report",{content})}catch(e){setError(String(e))}
  }
@@ -91,6 +106,7 @@ export function Assistant({id,pt,transcript,notes,suggest}:{id:string;pt:boolean
       <input aria-label={label("Texto","Text")} value={x.text} onChange={e=>setData({...data,items:data.items.map((v,j)=>j===i?{...v,text:e.target.value}:v)})} onBlur={()=>save(data)}/>
       <input placeholder={label("Responsável","Owner")} value={x.owner} onChange={e=>setData({...data,items:data.items.map((v,j)=>j===i?{...v,owner:e.target.value}:v)})} onBlur={()=>save(data)}/>
       <blockquote>{x.quote}</blockquote>
+      {suggest&&!transcript.includes(x.quote)&&<small>{label("Confira a citação. Ela mudou na transcrição final.","Check this quote against the final transcript.")}</small>}
       <button onClick={()=>edit(i,{done:!x.done})}>{x.done?label("Reabrir","Reopen"):label("Resolver","Resolve")}</button>
       <button onClick={()=>edit(i,{hidden:true})}>{label("Descartar","Dismiss")}</button>
     </div>)}
@@ -98,6 +114,9 @@ export function Assistant({id,pt,transcript,notes,suggest}:{id:string;pt:boolean
     <label><input type="checkbox" checked={history} onChange={e=>setHistory(e.target.checked)}/>{label("Consultar outras reuniões locais","Search other local meetings")}</label>
     <button onClick={()=>invoke<[string,string][]>("documents").then(setDocs).catch(e=>setError(String(e)))}>{label("Selecionar documentos locais","Select local documents")}</button>
     {!!docs.length&&<button onClick={()=>setDocs([])}>{label("Remover","Remove")} · {docs.map(d=>d[0]).join(", ")}</button>}
+    <label><input type="checkbox" checked={git} onChange={e=>setGit(e.target.checked)}/>{label("Escolher repositório Git para esta pergunta","Choose Git repository for this question")}</label>
+    <label><input type="checkbox" checked={mcp} onChange={e=>setMcp(e.target.checked)}/>{label("Enviar esta pergunta ao servidor MCP local","Send this question to the local MCP server")}</label>
+    <small role="status">{status}</small>
     <input placeholder={label("Pergunte sobre esta reunião","Ask about this meeting")} value={question} onChange={e=>setQuestion(e.target.value)}/>
     <button disabled={!model||!question.trim()||!transcript} onClick={()=>ask(question.trim())}>{label("Perguntar","Ask")}</button>
     {!!data.chat.length&&<button onClick={()=>save({...data,chat:[]})}>{label("Limpar conversa","Clear chat")}</button>}

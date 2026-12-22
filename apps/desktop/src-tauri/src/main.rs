@@ -377,9 +377,25 @@ fn runtime() -> Result<(PathBuf, PathBuf), String> {
 }
 
 #[tauri::command]
-async fn assistant(request: serde_json::Value) -> Result<serde_json::Value, String> {
+async fn assistant(mut request: serde_json::Value) -> Result<serde_json::Value, String> {
     use std::io::Write;
     use std::process::{Command, Stdio};
+    request
+        .as_object_mut()
+        .ok_or("Invalid request")?
+        .remove("root");
+    if request["git"] == true
+        && request["question"]
+            .as_str()
+            .is_some_and(|s| !s.trim().is_empty())
+    {
+        let folder = rfd::AsyncFileDialog::new()
+            .pick_folder()
+            .await
+            .ok_or("Git selection cancelled")?;
+        request["root"] =
+            serde_json::Value::from(folder.path().to_str().ok_or("Invalid directory")?);
+    }
     let python = std::env::var_os("OPENVOXIS_PYTHON")
         .map(PathBuf::from)
         .filter(|p| p.is_absolute() && p.is_file())
@@ -389,7 +405,11 @@ async fn assistant(request: serde_json::Value) -> Result<serde_json::Value, Stri
             .args([
                 "-I",
                 "-c",
-                include_str!("../../../../workers/assistant/local.py"),
+                concat!(
+                    include_str!("../../../../connectors/search.py"),
+                    "\n",
+                    include_str!("../../../../workers/assistant/local.py")
+                ),
             ])
             .stdin(Stdio::piped())
             .stdout(Stdio::piped())

@@ -48,3 +48,7 @@ The first complete transcription proposes a 30-day audio review. Expiration requ
 ## License
 
 OpenVoxis is licensed under the [Apache License, Version 2.0](LICENSE). Third-party libraries and model weights retain their respective licenses.
+
+### Optional sources for chat
+
+Select Git or MCP for an individual question. Those choices start off and reset after a response. Automatic collection skips both. [Source setup and privacy](docs/connectors.md).

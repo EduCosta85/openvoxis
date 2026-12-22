@@ -7,3 +7,7 @@ Selecione microfone e/ou sistema e clique em Gravar. Sem fontes selecionadas, o 
 No histórico, abra os detalhes para ouvir as trilhas, navegar pelas falas, salvar notas e consultar o assistente. Para importar uma sessão antiga selecione o arquivo *_transcript.json com as notas, os metadados e as trilhas M4A ao lado. O processo cria uma cópia nova a cada importação. Não transfere o banco biométrico nem as conversas antigas.
 
 O áudio permanece local até confirmação de exclusão. O primeiro processamento completo sugere revisão em 30 dias. Apagar imagens mantém o texto reconhecido. Excluir uma reunião não exclui os perfis globais de voz. Os dados locais não são criptografados pelo aplicativo. Os resultados de IA exigem revisão humana. Consulte a [matriz de cobertura](coverage.md).
+
+## Fontes por pergunta
+
+No assistente, marque Git para escolher a raiz de um repositório confiável. A busca lê a versão dos arquivos no índice. Os filtros podem deixar passar segredos. Para MCP, configure OPENVOXIS_MCP_PORT antes de iniciar o aplicativo e marque a opção de envio da pergunta. O servidor local recebe até 500 caracteres da pergunta e pode registrar ou encaminhar o conteúdo. Consulte os [detalhes de configuração](connectors.md). Citações e nomes de arquivos podem aparecer no histórico e no relatório exportado.

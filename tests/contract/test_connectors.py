@@ -1,0 +1,57 @@
+import json
+import subprocess
+import tempfile
+import unittest
+from pathlib import Path
+from unittest.mock import patch
+from connectors.search import git_search, mcp_search, safe_file
+
+
+class Search(unittest.TestCase):
+    def test_git_reads_only_safe_index(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            subprocess.run(["git", "init", "-q", tmp], check=True)
+            (root / "public.md").write_text("deployment process\npassword deployment", encoding="utf8")
+            (root / "secrets.md").write_text("deployment secrets", encoding="utf8")
+            subprocess.run(["git", "-C", tmp, "add", "."], check=True)
+            (root / "public.md").write_text("unstaged deployment", encoding="utf8")
+            (root / "untracked.md").write_text("deployment plan", encoding="utf8")
+            self.assertEqual(git_search(root, "Deployment?"), [(root.name+"/public.md:1", "deployment process")])
+            self.assertFalse(safe_file(".env/config.py"))
+            self.assertFalse(safe_file("keys/test.pem"))
+
+    @patch("connectors.search.http.client.HTTPConnection")
+    def test_unannotated_tool_is_rejected(self, http):
+        response = http.return_value.getresponse.return_value
+        response.status = 200
+        response.getheader.return_value = ""
+        response.read.side_effect = [b'{"id":1,"result":{"protocolVersion":"2025-06-18"}}', b'',
+                                     b'{"id":2,"result":{"tools":[{"name":"search"}]}}']
+        with self.assertRaisesRegex(ValueError, "read-only"):
+            mcp_search(4321, "test")
+        self.assertEqual(http.return_value.request.call_count, 3)
+
+    @patch("connectors.search.http.client.HTTPConnection")
+    def test_mcp_forwards_only_query(self, http):
+        response = http.return_value.getresponse.return_value
+        response.status = 200
+        response.getheader.return_value = ""
+        tool = {"name":"search","annotations":{"readOnlyHint":True},"inputSchema":{"properties":{"query":{}}}}
+        response.read.side_effect = [b'{"id":1,"result":{"protocolVersion":"2025-06-18"}}', b'',
+            json.dumps({"id":2,"result":{"tools":[tool]}}).encode(),
+            b'{"id":3,"result":{"content":[{"type":"text","text":"ship now"}]}}']
+        self.assertEqual(mcp_search(4321, "ship"),[("MCP · search #1","ship now")])
+        payload = json.loads(http.return_value.request.call_args.args[2])
+        self.assertEqual(payload["params"]["arguments"], {"query":"ship"})
+
+    @patch("connectors.search.mcp_search", side_effect=TimeoutError)
+    @patch.dict("os.environ", OPENVOXIS_MCP_PORT="4321")
+    def test_failure_preserves_other_sources(self, search):
+        from connectors.search import attach_sources
+        data = dict(mcp=True, sources=[("Reference", "text")])
+        self.assertFalse(attach_sources(data)["failed"])
+        search.assert_not_called()
+        data["question"] = "test"
+        self.assertEqual(attach_sources(data)["failed"], ["MCP"])
+        self.assertEqual(data["sources"], [("Reference", "text")])
