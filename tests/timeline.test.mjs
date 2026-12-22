@@ -47,3 +47,14 @@ test("changed evidence archives the draft and keeps the replacement",()=>{
   assert.equal(result[0].superseded,true);
   assert.equal(result[1].provisional,false);
 });
+
+import {formatNotes} from "../apps/desktop/src/features/recording/notes.ts";
+test("formatting keeps timestamps and restores inline selections",()=>{
+  const notes="[00:14] review\nnext";
+  const bold=formatNotes(notes,8,14,"bold");
+  assert.equal(bold.value,"[00:14] **review**\nnext");
+  assert.equal(formatNotes(bold.value,bold.start,bold.end,"bold").value,notes);
+  const task=formatNotes(notes,0,notes.length,"task");
+  assert.equal(task.value,"[00:14] - [ ] review\n- [ ] next");
+  assert.equal(formatNotes(task.value,task.start,task.end,"task").value,notes);
+});

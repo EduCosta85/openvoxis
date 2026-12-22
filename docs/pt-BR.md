@@ -68,3 +68,9 @@ A revisão preserva itens confirmados, resolvidos, descartados ou editados por v
 A lista de áudios vencidos é reavaliada ao abrir a biblioteca e a cada hora. Ela independe da busca. Escolha manter, adiar ou confirmar a remoção das trilhas de cada reunião. A limpeza fica bloqueada se houver transcrição pendente, trilhas sem texto, revisão automática ainda pendente ou dados de revisão inválidos. A exclusão manual nos detalhes é uma ação distinta.
 
 Quando os avisos do Teams estão ativos, uma chamada detectada também exibe um painel flutuante. Sem uma fonte selecionada, abra o aplicativo pelo painel e escolha o áudio. O aplicativo confere o estado da chamada novamente antes de executar a ação confirmada. Se o painel não funcionar no seu gerenciador de janelas, o aviso permanece na janela principal.
+
+### Notas e documentos de apoio
+
+Em Detalhes e anotações, selecione o texto para aplicar negrito ou itálico. Os comandos de lista, tarefa e título de seção atuam sobre linhas. Marque as tarefas na prévia e use Salvar. As notas continuam em texto simples com marcadores.
+
+No assistente, selecione documentos locais e marque a opção de usá-los na coleta para incluir até três trechos relevantes por bloco no contexto do modelo local. Essa opção também vale para a coleta automática aberta. Desmarque para interromper o uso nas próximas solicitações. Os arquivos selecionados não são reabertos na revisão em segundo plano após reiniciar. Confira as sugestões com a fala citada antes de confirmar.

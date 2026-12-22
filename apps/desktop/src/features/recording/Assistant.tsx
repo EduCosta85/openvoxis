@@ -26,6 +26,7 @@ export function Assistant({id,pt,transcript,notes,suggest,finish,jump}:{jump?:(a
  }
  const [history,setHistory]=useState(false);
  const [models,setModels]=useState<string[]>([]);
+ const [context,setContext]=useState(false);
  const [docs,setDocs]=useState<[string,string][]>([]);
  const [auto,setAuto]=useState(false);
  const attempted=useRef(false);
@@ -71,7 +72,7 @@ export function Assistant({id,pt,transcript,notes,suggest,finish,jump}:{jump?:(a
        .map((f:{at:number;text:string;description?:string})=>[f.at,f.text,f.description||""]);
      const sources=q&&history?await invoke<[string,string][]>("references",{id,question:q}):[];
      if(job.current!==key){if(active.current===session)finish?.();return;}
-     const response=await invoke<Result>("assistant",{request:{job:key,model,git:!!q&&git,mcp:!!q&&mcp,categories:q?categories:[],sources:[...sources,...docs],question:q,transcript,notes,screens,items:q?data.items.filter(item=>!item.hidden&&!item.superseded):[],language:pt?"Portuguese":"English",agenda:data.agenda,glossary:data.glossary}});
+     const response=await invoke<Result>("assistant",{request:{job:key,model,git:!!q&&git,mcp:!!q&&mcp,categories:q?categories:[],collectDocuments:!q&&context,sources:q?[...sources,...docs]:context?docs:[],question:q,transcript,notes,screens,items:q?data.items.filter(item=>!item.hidden&&!item.superseded):[],language:pt?"Portuguese":"English",agenda:data.agenda,glossary:data.glossary}});
      if(active.current!==session)return;
      if(job.current!==key){finish?.();return;}
      if(q){
@@ -82,6 +83,7 @@ export function Assistant({id,pt,transcript,notes,suggest,finish,jump}:{jump?:(a
        await save({...data,chat:[...data.chat,...response.answers.map(a=>({...a,model,question:q}))]});
        setQuestion("");
      }else{
+       setStatus((response.consulted||[]).join(" / "));
        setProposal(response);
        const final=!!(suggest||finish);
        const items=reconcile(data.items,response.items,transcript,final);
@@ -181,8 +183,9 @@ export function Assistant({id,pt,transcript,notes,suggest,finish,jump}:{jump?:(a
     </details>}
     {data.chat.map((x,i)=><div key={i}><b>{x.question}</b><p>{x.answer}</p><blockquote>{x.quote}</blockquote>{x.source==="Meeting"&&evidence(x.quote)}<small>{x.model} · {x.source}</small></div>)}
     <label><input type="checkbox" checked={history} onChange={e=>setHistory(e.target.checked)}/>{label("Consultar outras reuniões locais","Search other local meetings")}</label>
-    <button onClick={()=>invoke<[string,string][]>("documents").then(setDocs).catch(e=>setError(String(e)))}>{label("Selecionar documentos locais","Select local documents")}</button>
-    {!!docs.length&&<button onClick={()=>setDocs([])}>{label("Remover","Remove")} · {docs.map(d=>d[0]).join(", ")}</button>}
+    <button onClick={()=>invoke<[string,string][]>("documents").then(files=>{setContext(false);setDocs(files)}).catch(e=>setError(String(e)))}>{label("Selecionar documentos locais","Select local documents")}</button>
+    {!!docs.length&&<label><input type="checkbox" checked={context} onChange={e=>setContext(e.target.checked)}/>{label("Usar trechos destes documentos na coleta local, inclusive automática, enquanto esta reunião estiver aberta","Use excerpts from these documents during local collection, including automatic collection, while this meeting is open")}</label>}
+    {!!docs.length&&<button onClick={()=>{setContext(false);setDocs([])}}>{label("Remover","Remove")} · {docs.map(d=>d[0]).join(", ")}</button>}
     <label><input type="checkbox" checked={git} onChange={e=>setGit(e.target.checked)}/>{label("Escolher repositório Git para esta pergunta","Choose Git repository for this question")}</label>
     <label><input type="checkbox" checked={mcp} onChange={e=>setMcp(e.target.checked)}/>{label("Enviar esta pergunta ao servidor MCP local","Send this question to the local MCP server")}</label>
     <details>

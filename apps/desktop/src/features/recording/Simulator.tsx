@@ -1,3 +1,4 @@
+import {NoteTools} from "./NoteTools";
 import {Metadata} from "./Metadata";
 import {SpeechSettings} from "./SpeechSettings";
 import {ModelSettings} from "./ModelSettings";
@@ -436,6 +437,7 @@ function Tracks({row,pt,update,locked,remove,reviewing}:{reviewing:boolean;locke
       <label>{pt?"Título":"Title"}<input value={draft.title} onChange={e=>setDraft({...draft,title:e.target.value})}/></label>
       <label>Tags<input value={draft.tags} onChange={e=>setDraft({...draft,tags:e.target.value})}/></label>
       <label>{pt?"Anotações":"Notes"}<textarea ref={noteField} value={draft.notes} onChange={e=>setDraft({...draft,notes:e.target.value})}/></label>
+      <NoteTools field={noteField} value={draft.notes} pt={pt} change={notes=>setDraft({...draft,notes})}/>
       <label><input type="checkbox" checked={draft.starred} onChange={e=>setDraft({...draft,starred:e.target.checked})}/>{pt?"Favorita":"Favorite"}</label>
     </div>
     {!!draft.notes&&<button onClick={()=>copy(draft.notes)}>{pt?"Copiar notas":"Copy notes"}</button>}
