@@ -25,6 +25,7 @@ export function Screens({id,at,pt,jump,live,onFrames}:{onFrames?:(frames:Frame[]
  const [choices,setChoices]=useState<[string,string][]>([]);
  const [selected,setSelected]=useState("");
  const [similar,setSimilar]=useState(false);
+ const [autoRegion,setAutoRegion]=useState(false);
  const [teamsOnly,setTeamsOnly]=useState(false);
  const [presenter,setPresenter]=useState("");
  const [watch,setWatch]=useState(false);
@@ -48,14 +49,16 @@ export function Screens({id,at,pt,jump,live,onFrames}:{onFrames?:(frames:Frame[]
    async function sample(){
      setBusy(true);setError("");
      try{
-       const who=teamsOnly?await invoke<string>("share_signal",{id,target:selected}):"";
+       const region=teamsOnly&&autoRegion;
+       const signal=teamsOnly?await invoke<string>("share_signal",{id,target:selected,region}):"";
+       const who:string=region&&signal?JSON.parse(signal)[0]:signal;
        if(stopped)return;
        if(teamsOnly&&who!==previous){
          await invoke("share_event",{id,name:who});
          if(stopped)return;
          previous=who;setPresenter(who);
        }
-       const expected=(!teamsOnly||who)?await invoke<string|null>("add_screen",{id,at:Math.floor(time.current),target:selected,capture:false,similar,margins}):null;
+       const expected=(!teamsOnly||who)?await invoke<string|null>("add_screen",{id,at:Math.floor(time.current),target:selected,capture:false,similar,margins,sharedRegion:region?signal:null}):null;
        if(stopped)return;
        const frames=await refresh();
        if(!stopped&&!autoFailed&&autoVision&&vision.trim()&&expected&&!describing.current&&figureCandidate(frames.find(f=>f.path===expected))){
@@ -77,7 +80,7 @@ export function Screens({id,at,pt,jump,live,onFrames}:{onFrames?:(frames:Frame[]
      stopped=true;clearTimeout(timer);
      if(teamsOnly)void invoke("share_event",{id,name:""}).then(refresh).catch(()=>{});
    };
- },[id,watch,selected,live,teamsOnly,similar,margins,autoVision,vision]);
+ },[id,watch,selected,live,teamsOnly,autoRegion,similar,margins,autoVision,vision]);
  const mac=/Mac/.test(navigator.platform);
  async function refresh(){
    const raw=await invoke<string>("extra",{id,key:"screens"});
@@ -98,7 +101,7 @@ export function Screens({id,at,pt,jump,live,onFrames}:{onFrames?:(frames:Frame[]
    finally{setBusy(false)}
  }
  return <>
- {watch&&<aside role="status">{teamsOnly?(presenter?label("Apresentador","Presenter")+" · "+presenter:label("Aguardando compartilhamento no Teams","Waiting for Teams screen sharing")):label("Captura de janela ativa","Capturing window")} · {choices.find(x=>x[0]===selected)?.[1]}
+ {watch&&<aside role="status">{teamsOnly?(presenter?label("Apresentador","Presenter")+" · "+presenter:autoRegion?label("Aguardando uma área de apresentação identificável","Waiting for a recognizable presentation area"):label("Aguardando compartilhamento no Teams","Waiting for Teams screen sharing")):label("Captura de janela ativa","Capturing window")} · {choices.find(x=>x[0]===selected)?.[1]}
    <button onClick={()=>setWatch(false)}>{label("Parar capturas","Stop snapshots")}</button>
  </aside>}
  {error&&<p role="alert">{error}</p>}
@@ -126,6 +129,7 @@ export function Screens({id,at,pt,jump,live,onFrames}:{onFrames?:(frames:Frame[]
         <p>{label("Salva a área selecionada da janela com OCR, inclusive mensagens e mudanças de conteúdo, até parar ou encerrar a gravação.","Saves the selected window area with OCR, including messages and content changes, until snapshots or recording stop.")}</p>
         <label><input type="checkbox" checked={similar} onChange={e=>setSimilar(e.target.checked)}/>{label("Ignorar pequenas mudanças visuais quando o texto reconhecido for igual (pode omitir detalhes)","Skip small visual changes with identical recognized text (may omit details)")}</label>
         <label><input type="checkbox" checked={teamsOnly} onChange={e=>setTeamsOnly(e.target.checked)}/>{label("Somente quando detectar compartilhamento na janela do Teams (experimental)","Only when sharing is detected in the selected Teams window (experimental)")}</label>
+        {teamsOnly&&<label><input type="checkbox" checked={autoRegion} onChange={e=>setAutoRegion(e.target.checked)}/>{label("Recortar automaticamente a apresentação recebida. Sem uma área identificável, a captura fica pausada. As margens manuais continuam valendo.","Automatically crop the incoming presentation. Snapshots pause when the area is unknown. Manual margins still apply.")}</label>}
         <button disabled={!selected||(autoVision&&!vision.trim())} onClick={()=>{setClear(false);setWatch(true)}}>{label("Capturar a cada 5 segundos","Capture every 5 seconds")}</button>
       </>}
     </>}

@@ -25,6 +25,9 @@ jobs:
       - run: uv run --locked python -m unittest discover -s tests/contract
       - run: uv run --locked --all-packages --extra cpu python workers/transcription/test_audio.py
       - run: node --test tests/timeline.test.mjs
+      - if: runner.os == 'Windows'
+        shell: powershell
+        run: ./tests/share-region.ps1
       - run: pnpm build
       - run: pnpm test:desktop
       - run: cargo test --workspace --locked

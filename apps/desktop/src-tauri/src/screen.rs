@@ -50,6 +50,7 @@ pub async fn add_screen(
     at: u64,
     capture: bool,
     similar: Option<bool>,
+    shared_region: Option<String>,
     margins: Option<[u8; 4]>,
     target: Option<String>,
 ) -> Result<Option<PathBuf>, String> {
@@ -79,10 +80,25 @@ pub async fn add_screen(
         let mut previous = None;
         if let Some(window) = target.as_deref() {
             recording(&app.state::<App>(), &key)?;
-            window_request(
-                Some((window, &path)),
-                check_crop(margins.unwrap_or_default())?,
-            )?;
+            let mut crop = check_crop(margins.unwrap_or_default())?;
+            if let Some(expected) = shared_region.as_deref() {
+                let Some(region) = parse_region(expected) else {
+                    return Ok(None);
+                };
+                let Some(inner) = intersect_crop(crop, region) else {
+                    return Ok(None);
+                };
+                crop = inner;
+                if presenter(window, true)? != expected {
+                    return Ok(None);
+                }
+            }
+            window_request(Some((window, &path)), crop)?;
+            if let Some(expected) = shared_region.as_deref() {
+                if presenter(window, true)? != expected {
+                    return Ok(None);
+                }
+            }
             let state = app.state::<App>();
             recording(&state, &key)?;
             let raw = state
@@ -417,7 +433,7 @@ pub async fn describe_frame(
 }
 
 #[cfg(target_os = "macos")]
-fn presenter(target: &str) -> Result<String, String> {
+fn presenter(target: &str, region: bool) -> Result<String, String> {
     use std::ffi::{c_char, CStr, CString};
     extern "C" {
         fn ov_windows(
@@ -430,7 +446,12 @@ fn presenter(target: &str) -> Result<String, String> {
     let key = CString::new(target).map_err(|_| "Invalid selection")?;
     // A null destination requests an accessibility probe without capturing pixels.
     unsafe {
-        let ptr = ov_windows(key.as_ptr(), std::ptr::null(), std::ptr::null());
+        let flag = 1u8;
+        let ptr = ov_windows(
+            key.as_ptr(),
+            std::ptr::null(),
+            if region { &flag } else { std::ptr::null() },
+        );
         if ptr.is_null() {
             return Err("Select a visible Teams window and check Accessibility and Screen Recording permissions".into());
         }
@@ -441,7 +462,7 @@ fn presenter(target: &str) -> Result<String, String> {
 }
 
 #[cfg(target_os = "windows")]
-fn presenter(target: &str) -> Result<String, String> {
+fn presenter(target: &str, region: bool) -> Result<String, String> {
     use std::os::windows::process::CommandExt;
     let out = std::process::Command::new("powershell.exe")
         .creation_flags(0x08000000)
@@ -452,6 +473,7 @@ fn presenter(target: &str) -> Result<String, String> {
             include_str!("../../../../native/windows/share.ps1"),
         ])
         .env("OV_TARGET", target)
+        .env("OV_REGION", if region { "1" } else { "0" })
         .output()
         .map_err(|e| e.to_string())?;
     if !out.status.success() {
@@ -461,20 +483,70 @@ fn presenter(target: &str) -> Result<String, String> {
 }
 
 #[cfg(not(any(target_os = "windows", target_os = "macos")))]
-fn presenter(_: &str) -> Result<String, String> {
+fn presenter(_: &str, _region: bool) -> Result<String, String> {
     Err("Teams sharing unavailable".into())
 }
 
+// The accessibility APIs use window-relative points or pixels. Round inward
+// and never widen a manually selected area, even when Teams changes layout.
+fn parse_region(raw: &str) -> Option<[u8; 4]> {
+    let (speaker, [w, h, x, y, width, height]): (String, [f64; 6]) =
+        serde_json::from_str(raw).ok()?;
+    if speaker.trim().is_empty()
+        || w < 240.
+        || h < 120.
+        || x < 0.
+        || y < 0.
+        || width < 120.
+        || height < 80.
+        || x + width > w
+        || y + height > h
+        || width * height >= 0.98 * w * h
+    {
+        return None;
+    }
+    let edges =
+        [x / w, y / h, (w - x - width) / w, (h - y - height) / h].map(|n| (n * 100.).ceil() as u8);
+    check_crop(edges).ok()
+}
+fn intersect_crop(a: [u8; 4], b: [u8; 4]) -> Option<[u8; 4]> {
+    check_crop(std::array::from_fn(|i| a[i].max(b[i]))).ok()
+}
+#[test]
+fn shared_area_never_expands_the_manual_selection() {
+    let area = parse_region(r#"["Alice",[1000,800,101,81,798,638]]"#).unwrap();
+    assert_eq!(area, [11, 11, 11, 11]);
+    assert_eq!(intersect_crop([20, 0, 0, 30], area), Some([20, 11, 11, 30]));
+    assert_eq!(intersect_crop([85, 0, 0, 0], area), None);
+    for raw in [
+        "",
+        "you",
+        r#"["A",[1000,800,0,0,1000,800]]"#,
+        r#"["A",[1000,800,-1,10,600,400]]"#,
+        r#"["A",[1000,800,300,10,800,400]]"#,
+        r#"["A",[1000,800,0,0,90,50]]"#,
+    ] {
+        assert_eq!(parse_region(raw), None);
+    }
+}
 #[tauri::command]
 pub async fn share_signal(
     app: tauri::AppHandle,
     id: String,
     target: String,
+    region: Option<bool>,
 ) -> Result<String, String> {
     recording(&app.state::<App>(), &id)?;
-    tauri::async_runtime::spawn_blocking(move || presenter(&target))
-        .await
-        .map_err(|e| e.to_string())?
+    tauri::async_runtime::spawn_blocking(move || {
+        let region = region.unwrap_or_default();
+        let raw = presenter(&target, region)?;
+        if region && parse_region(&raw).is_none() {
+            return Ok(String::new());
+        }
+        Ok(raw)
+    })
+    .await
+    .map_err(|e| e.to_string())?
 }
 
 fn transition(events: &mut Vec<Value>, at: u64, name: &str) -> bool {

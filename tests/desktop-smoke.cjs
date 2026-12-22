@@ -15,10 +15,15 @@ const broken=process.argv.includes("--broken");
 const doc=w.document;
 const speaker="voice-"+"a".repeat(32);
 let speakerName="Sam",added=false;
+const region=JSON.stringify(["Sam",[1280,800,120,80,980,620]]);
+let snapshot=null;
 let counter=0;
 w.navigator.clipboard={writeText:async v=>{copied=v}};
 w.__TAURI_INTERNALS__={convertFileSrc:path=>"file://"+path,transformCallback:()=>++counter,invoke:async(cmd,a={})=>{
  switch(cmd){
+  case "available_windows":return [["12/3","Teams"]];
+  case "share_signal":assert.equal(a.region,true);return region;
+  case "add_screen":snapshot=a;return null;
   case "voice_bank":
     if(a.id){assert.equal(a.id,speaker);speakerName=a.name}
     return [[speaker,speakerName]];
@@ -78,6 +83,18 @@ async function run(){
  await click(find("summary","Assistant and chat"));
  await click(find("label","First").querySelector("input"));
  assert.deepEqual(JSON.parse(extras.assistant).covered,["First"]);
+ if(!queued){
+   await click(find("summary","Screens and recognized text"));
+   await click(find("button","List visible windows"));
+   const select=doc.querySelector('select[aria-label="Window"]');
+   select.value="12/3";select.dispatchEvent(new w.Event("change",{bubbles:true}));await wait();
+   await click(find("label","Only when sharing").querySelector("input"));
+   await click(find("label","Automatically crop").querySelector("input"));
+   await click(find("button","Capture every"));
+   assert.equal(snapshot.sharedRegion,region);
+   assert.equal(snapshot.target,"12/3");
+   await click(find("button","Stop snapshots"));
+ }
  await click(find("button","Stop recording"));
  if(queued){
    assert.equal(doc.querySelector("progress").value,20);

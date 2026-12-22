@@ -6,6 +6,7 @@ Add-Type @'
 using System;
 using System.Runtime.InteropServices;
 public static class WindowApi {
+ [DllImport("user32.dll")] public static extern IntPtr SetThreadDpiAwarenessContext(IntPtr context);
  [DllImport("user32.dll")] public static extern bool PrintWindow(IntPtr window, IntPtr dc, uint flags);
  [DllImport("user32.dll")] public static extern bool IsIconic(IntPtr window);
  [DllImport("user32.dll")] public static extern uint GetWindowThreadProcessId(IntPtr window, out uint pid);
@@ -13,6 +14,7 @@ public static class WindowApi {
  [StructLayout(LayoutKind.Sequential)] public struct Rect { public int left, top, right, bottom; }
 }
 '@
+[void][WindowApi]::SetThreadDpiAwarenessContext([IntPtr](-4))
 $root = [Windows.Automation.AutomationElement]::RootElement
 $choices = [Collections.ArrayList]::new()
 foreach ($w in $root.FindAll([Windows.Automation.TreeScope]::Children,[Windows.Automation.Condition]::TrueCondition)) {

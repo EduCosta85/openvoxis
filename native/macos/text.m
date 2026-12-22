@@ -45,13 +45,14 @@ char *ov_windows(const char *selection, const char *destination, const uint8_t *
                     continue;
                 }
                 if (![target isEqualToString:key]) continue;
-                if (!destination) return ov_share(w);
+                if (!destination) return ov_share(w, margins != NULL);
                 SCContentFilter *filter = [[SCContentFilter alloc] initWithDesktopIndependentWindow:w];
                 SCStreamConfiguration *config = [SCStreamConfiguration new];
                 double scale = MIN(1., 1920./MAX(w.frame.size.width,w.frame.size.height));
                 config.width = w.frame.size.width * scale;
                 config.height = w.frame.size.height * scale;
                 config.showsCursor = NO;
+                config.ignoreShadowsSingleWindow = YES;
                 if (!margins) return NULL;
                 const int left=margins[0], top=margins[1], right=margins[2], bottom=margins[3];
                 __block NSData *png = nil;
