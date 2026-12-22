@@ -12,7 +12,7 @@ Each row describes a working path and its remaining acceptance criteria. CI comp
 | S01–S02 Screens | Opt-in periodic window snapshots, exact duplicate removal, explicit PNGs, interactive Mac region selection, timestamped OCR, interleaved speech, notes and screen timeline, playback links, expandable images, independent image deletion | Automatic shared-window detection, perceptual deduplication, figure descriptions and legacy image migration |
 | I01–I03 Assistant | Agenda, glossary, global mark, evidence checks, editable items, local collection, title/tags, HTML report, changed quote warnings, opt-in review on opening final text | Backpressure, background review, item lifecycle reconciliation, final-pass evaluation and larger labeled corpora |
 | I04–I06 Sources | Local meeting search, chosen text documents, source excerpts, indexed Git files, opt-in local MCP search, history and replay CLI | Context planning, interruption and broader evaluation |
-| D01–D04 Operations | Explicit audio review, retention safeguards, manual cleanup, model directory picker, explicit Whisper downloads, queue and process CPU/RAM charts | GPU and stage timing graphs, Python runtime installation, automatic policies, signed distribution, clean-machine validation and legacy config recovery |
+| D01–D04 Operations | Explicit audio review, retention safeguards, manual cleanup, model directory picker, isolated CPU worker installation via uv, explicit Whisper downloads, queue and process CPU/RAM charts | GPU and stage timing graphs, automatic policies, signed distribution, clean-machine validation and legacy config recovery |
 
 ## Manual release gates
 

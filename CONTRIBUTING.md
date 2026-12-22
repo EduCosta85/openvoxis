@@ -22,3 +22,5 @@ uv run --locked python -m workers.assistant.replay tests/fixtures/meeting.txt --
 ~~~
 
 The replay groups timestamped lines into minute windows. Speed zero skips delays. Each expected item may match once, with the same type, within a minute, and either shared vocabulary or a gap of at most ten seconds. Report precision, recall, model name and language together. Never publish real transcripts.
+
+After updating CPU dependencies, regenerate the packaged lock subset from the root with `uv export --locked --package openvoxis-transcription --extra cpu --no-emit-workspace --no-header --no-annotate > workers/transcription/cpu-requirements.txt` in a UTF-8 shell. Run `cargo test -p openvoxis --locked managed_runtime_smoke -- --ignored` to verify a clean installation in a temporary directory. This test requires uv and can download Python and packages.

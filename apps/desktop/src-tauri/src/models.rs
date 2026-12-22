@@ -13,13 +13,27 @@ WhisperModel(path, device="cpu", compute_type="int8", local_files_only=True)
 print(path)
 "#;
 
-pub fn python() -> Result<PathBuf, String> {
+fn executable(root: &Path) -> PathBuf {
+    root.join(if cfg!(windows) {
+        "Scripts/python.exe"
+    } else {
+        "bin/python"
+    })
+}
+
+pub fn managed(root: &Path) -> bool {
+    let dir = root.join("runtime-v1");
+    dir.join("ready").is_file() && executable(&dir).is_file()
+}
+
+pub fn python(root: &Path) -> Result<PathBuf, String> {
+    if managed(root) {
+        return Ok(executable(&root.join("runtime-v1")));
+    }
     std::env::var_os("OPENVOXIS_PYTHON")
         .map(PathBuf::from)
         .filter(|p| p.is_absolute() && p.is_file())
-        .ok_or_else(|| {
-            "Set OPENVOXIS_PYTHON to an absolute Python executable with faster-whisper".into()
-        })
+        .ok_or_else(|| "Install the CPU runtime or configure OPENVOXIS_PYTHON".into())
 }
 
 pub fn check(path: PathBuf) -> Result<PathBuf, String> {
@@ -70,6 +84,21 @@ pub async fn configure_model(app: tauri::AppHandle, size: String) -> Result<(), 
         .ok_or("Missing data directory")?
         .to_owned();
     let pref = root.join("whisper-path");
+    if size == "runtime" {
+        return tauri::async_runtime::spawn_blocking(move || {
+            let _guard = guard;
+            install(&root)
+        })
+        .await
+        .map_err(|e| e.to_string())?;
+    }
+    if size == "external" {
+        let ready = root.join("runtime-v1/ready");
+        if ready.exists() {
+            std::fs::remove_file(ready).map_err(|e| e.to_string())?;
+        }
+        return Ok(());
+    }
     let path = match size.as_str() {
         "default" => {
             if pref.exists() {
@@ -84,7 +113,7 @@ pub async fn configure_model(app: tauri::AppHandle, size: String) -> Result<(), 
             file.path().to_path_buf()
         }
         "tiny" | "base" | "small" | "medium" => {
-            let python = python()?;
+            let python = python(&root)?;
             tauri::async_runtime::spawn_blocking(move||{
                 let output=Command::new(python).args(["-I","-X","utf8","-c",DOWNLOAD,&size])
                     .arg(root.join("whisper")).env("HF_HUB_DISABLE_TELEMETRY","1")
@@ -115,4 +144,88 @@ fn incomplete_model_does_not_replace_runtime() {
     }
     assert_eq!(selected(&dir).unwrap(), dir);
     std::fs::remove_dir_all(dir).unwrap();
+}
+
+fn install(root: &Path) -> Result<(), String> {
+    let dir = root.join("runtime-v1");
+    if dir.is_symlink() {
+        return Err("Unexpected runtime link".into());
+    }
+    let name = if cfg!(windows) { "uv.exe" } else { "uv" };
+    let mut paths =
+        std::env::split_paths(&std::env::var_os("PATH").unwrap_or_default()).collect::<Vec<_>>();
+    if let Some(home) = std::env::var_os(if cfg!(windows) { "USERPROFILE" } else { "HOME" }) {
+        paths.push(PathBuf::from(home).join(".local/bin"));
+    }
+    #[cfg(target_os = "macos")]
+    paths.extend([
+        PathBuf::from("/opt/homebrew/bin"),
+        PathBuf::from("/usr/local/bin"),
+    ]);
+    let uv = paths
+        .into_iter()
+        .map(|p| p.join(name))
+        .find(|p| p.is_absolute() && p.is_file())
+        .ok_or("Install uv first and restart OpenVoxis")?;
+    let run = |cmd: &mut Command, stage: &str| -> Result<(), String> {
+        let output = cmd
+            .current_dir(root)
+            .env_remove("VIRTUAL_ENV")
+            .output()
+            .map_err(|e| e.to_string())?;
+        if !output.status.success() {
+            return Err(format!(
+                "{stage} failed. Check uv, disk space and connectivity."
+            ));
+        }
+        Ok(())
+    };
+    let python = executable(&dir);
+    if !python.is_file() {
+        run(
+            Command::new(&uv)
+                .args(["--no-config", "venv", "--python", "3.13"])
+                .arg(&dir),
+            "Python setup",
+        )?;
+    }
+    let req = dir.join("cpu-requirements.txt");
+    if req.is_symlink() {
+        return Err("Unexpected requirements link".into());
+    }
+    std::fs::write(
+        &req,
+        include_bytes!("../../../../workers/transcription/cpu-requirements.txt"),
+    )
+    .map_err(|e| e.to_string())?;
+    run(
+        Command::new(&uv)
+            .args(["--no-config", "pip", "install", "--python"])
+            .arg(&python)
+            .args(["--require-hashes", "--only-binary", ":all:", "-r"])
+            .arg(&req),
+        "CPU packages",
+    )?;
+    run(
+        Command::new(&python).args(["-I", "-c", "import faster_whisper, av"]),
+        "Runtime validation",
+    )?;
+    let ready = dir.join("ready");
+    if ready.is_symlink() {
+        return Err("Unexpected marker link".into());
+    }
+    std::fs::write(ready, "cpu").map_err(|e| e.to_string())
+}
+
+#[test]
+#[ignore = "downloads the locked CPU runtime using uv"]
+fn managed_runtime_smoke() {
+    let root = std::env::temp_dir().join(uuid::Uuid::new_v4().to_string());
+    std::fs::create_dir(&root).unwrap();
+    let result = install(&root);
+    if result.is_ok() {
+        assert_eq!(python(&root).unwrap(), executable(&root.join("runtime-v1")));
+    }
+    std::fs::remove_dir_all(&root).unwrap();
+    result.unwrap();
 }

@@ -22,6 +22,6 @@ Se ativar a coleta automática durante a gravação, a primeira abertura da reun
 
 ## Configuração de modelos e vozes
 
-Em Diagnóstico local, abra Modelo de transcrição. Escolha uma pasta local confiável com o modelo convertido para faster-whisper ou baixe uma das opções multilíngues. O download acessa o Hugging Face e tenta abrir o modelo antes de salvar a preferência. A pasta escolhida tem prioridade sobre OPENVOXIS_MODEL. Voltar à configuração de ambiente preserva os modelos no disco. A versão de desenvolvimento ainda requer OPENVOXIS_PYTHON com as dependências instaladas.
+Em Diagnóstico local, abra Modelo de transcrição. Escolha uma pasta local confiável com o modelo convertido para faster-whisper ou baixe uma das opções multilíngues. O download acessa o Hugging Face e tenta abrir o modelo antes de salvar a preferência. A pasta escolhida tem prioridade sobre OPENVOXIS_MODEL. Voltar à configuração de ambiente preserva os modelos no disco. Para transcrever na CPU, instale uv e clique em Instalar e usar ambiente CPU. Essa etapa usa a rede. Para ativar a identificação de vozes, use Python externo com OPENVOXIS_PYTHON e os modelos opcionais.
 
 Quando a identificação de voz estiver habilitada, transcrições novas podem incluir amostras no Banco de vozes. Use Ouvir para comparar os dois perfis antes de confirmar uma mesclagem. A reprodução usa até seis segundos da trilha original e pode incluir outras pessoas. A exclusão da trilha remove o acesso ao trecho. Os perfis de voz são armazenados separadamente.

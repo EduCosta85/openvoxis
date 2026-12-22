@@ -30,7 +30,9 @@ The Tauri window provides the Rust session commands. Opening the Vite URL alone 
 
 ## Optional workers
 
-Install a Python 3.13 environment with `uv sync --locked --all-packages --extra cpu`. Add `--extra voices` for speaker matching. Launch the desktop app from the configured environment.
+For CPU transcription, install uv and choose Local diagnostics → Transcription model → Install and use CPU runtime. This downloads Python 3.13 if needed and installs the hash-locked packages into the app data directory. The managed runtime takes priority until you select external Python. It excludes speaker matching.
+
+For a developer-managed setup, install a Python 3.13 environment with `uv sync --locked --all-packages --extra cpu`. Add `--extra voices` for speaker matching. Launch the desktop app from the configured environment.
 
 Local diagnostics → Transcription model lets you select a trusted local directory or explicitly download multilingual Whisper weights via Hugging Face. Downloads require network access. The app loads downloaded weights on CPU before saving the selection. This overrides OPENVOXIS_MODEL until you restore the environment setting. Cached weights remain on disk.
 

@@ -273,6 +273,7 @@ async fn transcribe(app: State<'_, App>, id: String) -> Result<String, String> {
         .map_err(|_| "Storage unavailable")?
         .voices()
         .map_err(|e| e.to_string())?;
+    let managed = app.3.parent().is_some_and(models::managed);
     let cache = app.3.parent().unwrap().join("voice-models");
     let result: serde_json::Value = tauri::async_runtime::spawn_blocking(move || {
         use std::io::Write;
@@ -281,7 +282,11 @@ async fn transcribe(app: State<'_, App>, id: String) -> Result<String, String> {
             profiles.insert(key, serde_json::from_str(&pair).map_err(|e| e.to_string())?);
         }
         let mut cmd = std::process::Command::new(python);
-        let voices = std::env::var_os("OPENVOXIS_VOICES").is_some_and(|v| !v.is_empty());
+        if managed {
+            cmd.env_remove("OPENVOXIS_VOICES");
+        }
+        let voices =
+            !managed && std::env::var_os("OPENVOXIS_VOICES").is_some_and(|v| !v.is_empty());
         if voices {
             cmd.stdin(std::process::Stdio::piped());
         }
@@ -395,13 +400,16 @@ fn extra(
 
 fn runtime(meetings: &std::path::Path) -> Result<(PathBuf, PathBuf), String> {
     Ok((
-        models::python()?,
+        models::python(meetings.parent().ok_or("Missing application directory")?)?,
         models::selected(meetings.parent().ok_or("Missing application directory")?)?,
     ))
 }
 
 #[tauri::command]
-async fn assistant(mut request: serde_json::Value) -> Result<serde_json::Value, String> {
+async fn assistant(
+    app: State<'_, App>,
+    mut request: serde_json::Value,
+) -> Result<serde_json::Value, String> {
     use std::io::Write;
     use std::process::{Command, Stdio};
     request
@@ -420,10 +428,7 @@ async fn assistant(mut request: serde_json::Value) -> Result<serde_json::Value, 
         request["root"] =
             serde_json::Value::from(folder.path().to_str().ok_or("Invalid directory")?);
     }
-    let python = std::env::var_os("OPENVOXIS_PYTHON")
-        .map(PathBuf::from)
-        .filter(|p| p.is_absolute() && p.is_file())
-        .ok_or("Set OPENVOXIS_PYTHON")?;
+    let python = models::python(app.3.parent().ok_or("Missing data directory")?)?;
     tauri::async_runtime::spawn_blocking(move || {
         let mut child = Command::new(python)
             .args([
@@ -529,12 +534,14 @@ fn diagnostics(app: State<App>) -> serde_json::Value {
         .and_then(|db| db.pending().ok())
         .map(|v| v.len());
     let root = std::env::var_os("OPENVOXIS_VOICES").map(PathBuf::from);
-    let voices = root.map(|dir| {
-        ["ecapa", "resnet"].iter().all(|k| {
-            dir.join(format!("speechbrain-{k}/embedding_model.ckpt"))
-                .is_file()
-        })
-    });
+    let voices = root
+        .filter(|_| !app.3.parent().is_some_and(models::managed))
+        .map(|dir| {
+            ["ecapa", "resnet"].iter().all(|k| {
+                dir.join(format!("speechbrain-{k}/embedding_model.ckpt"))
+                    .is_file()
+            })
+        });
     let ffmpeg = std::env::var_os("OPENVOXIS_FFMPEG")
         .map(PathBuf::from)
         .is_some_and(|p| p.is_file())

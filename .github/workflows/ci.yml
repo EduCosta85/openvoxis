@@ -27,4 +27,17 @@ jobs:
       - run: node --test tests/timeline.test.mjs
       - run: pnpm build
       - run: cargo test --workspace --locked
-      - run: pnpm --filter @openvoxis/desktop tauri build --debug --no-bundle
+      - run: cargo test -p openvoxis --locked managed_runtime_smoke -- --ignored
+      - if: runner.os == 'macOS'
+        run: pnpm --filter @openvoxis/desktop tauri build --debug --bundles app
+      - if: runner.os == 'Windows'
+        run: pnpm --filter @openvoxis/desktop tauri build --debug --bundles nsis
+      - if: runner.os == 'Windows'
+        shell: pwsh
+        run: |
+          foreach ($file in Get-ChildItem native/windows/*.ps1) {
+            $errors = $null
+            $tokens = $null
+            [void][System.Management.Automation.Language.Parser]::ParseFile($file.FullName, [ref]$tokens, [ref]$errors)
+            if ($errors.Count) { throw ($errors | Out-String) }
+          }

@@ -20,6 +20,9 @@ export function ModelSettings({pt,disabled,model,refresh}:Props){
     <summary>{label("Modelo de transcrição","Transcription model")}</summary>
     <p style={{overflowWrap:"anywhere"}}>{model||label("Nenhum modelo configurado","No configured model")}</p>
     <fieldset disabled={disabled||busy} className="fields">
+      <p>{label("Instala Python 3.13 e faster-whisper em ambiente separado, usando uv e acesso à rede. Para identificação de vozes, use o ambiente externo.","Uses uv and network access to install Python 3.13 and faster-whisper in an isolated environment. Use the external runtime for speaker identification.")}</p>
+      <button onClick={()=>configure("runtime")}>{label("Instalar e usar ambiente CPU","Install and use CPU runtime")}</button>
+      <button onClick={()=>configure("external")}>{label("Usar Python externo","Use external Python")}</button>
       <button onClick={()=>configure("folder")}>{label("Escolher pasta local do Whisper","Choose local Whisper folder")}</button>
       <button onClick={()=>configure("default")}>{label("Voltar à configuração de ambiente","Use environment setting")}</button>
       <p>{label("O download acessa o Hugging Face e pode consumir vários GB. Não envia áudio. Requer Python com faster-whisper.","The download connects to Hugging Face and may use several GB. No audio is sent. Requires Python with faster-whisper.")}</p>
