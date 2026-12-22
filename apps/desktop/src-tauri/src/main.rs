@@ -51,6 +51,13 @@ fn sessions(
                     mic == Some(true) && options.as_ref().is_some_and(|o| o["acoustic"] == true),
                 ) {
                     Ok(capture) => {
+                        let expected = match (mic == Some(true), system == Some(true)) {
+                            (true, true) => "both",
+                            (true, false) => "mic",
+                            _ => "system",
+                        };
+                        db.put(&session.id, "expected_tracks", expected)
+                            .map_err(|e| e.to_string())?;
                         db.enqueue(&session.id).map_err(|e| e.to_string())?;
                         let lang = language.unwrap_or_default();
                         db.put(&session.id, "language", &lang)
@@ -289,23 +296,23 @@ async fn transcribe(
 ) -> Result<String, String> {
     let _lease = jobs::Transcription::acquire()?;
     let paths = tracks(app.clone(), id.clone());
-    if paths.is_empty() {
-        return Err("No audio".into());
-    }
-    {
+    let (language, covered) = {
         let db = app.0.lock().map_err(|_| "Storage unavailable")?;
         if !db.completed(&id).map_err(|e| e.to_string())? {
             return Err("Active session".into());
         }
         db.put(&id, "all_tracks", "no").map_err(|e| e.to_string())?;
-    }
+        if paths.is_empty() {
+            db.attempt(&id).map_err(|e| e.to_string())?;
+            return Err("No audio".into());
+        }
+        let expected = db.get(&id, "expected_tracks").map_err(|e| e.to_string())?;
+        (
+            db.get(&id, "language").map_err(|e| e.to_string())?,
+            covers_tracks(&expected, &paths),
+        )
+    };
     let (python, model) = runtime(&app.3)?;
-    let language = app
-        .0
-        .lock()
-        .map_err(|_| "Storage unavailable")?
-        .get(&id, "language")
-        .map_err(|e| e.to_string())?;
     app.0
         .lock()
         .map_err(|_| "Storage unavailable")?
@@ -403,7 +410,7 @@ async fn transcribe(
         db.put(&id, "durations", &durations.to_string())
             .map_err(|e| e.to_string())?;
     }
-    if result["complete"] == true {
+    if covered && result["complete"] == true {
         db.put(&id, "all_tracks", "yes")
             .map_err(|e| e.to_string())?;
         if db
@@ -449,6 +456,9 @@ fn extra(
 ) -> Result<String, String> {
     let db = app.0.lock().map_err(|_| "Storage unavailable")?;
     if let Some(v) = value {
+        if matches!(key.as_str(), "expected_tracks" | "all_tracks") {
+            return Err("Read-only capture metadata".into());
+        }
         db.put(&id, &key, &v).map_err(|e| e.to_string())?
     }
     db.get(&id, &key).map_err(|e| e.to_string())
@@ -705,4 +715,32 @@ fn speech_settings(cmd: &mut std::process::Command, options: &serde_json::Value)
                 "on"
             },
         );
+}
+
+fn covers_tracks(expected: &str, paths: &[String]) -> bool {
+    let has = |name: &str| {
+        paths
+            .iter()
+            .any(|p| std::path::Path::new(p).ends_with(name))
+    };
+    match expected {
+        "both" => has("mic.wav") && has("system.wav"),
+        "mic" => has("mic.wav"),
+        "system" => has("system.wav"),
+        "" => !paths.is_empty(), // Legacy sessions and imported media
+        _ => false,
+    }
+}
+#[test]
+fn retention_requires_requested_sources() {
+    let mic = vec!["session/mic.wav".to_string()];
+    let system = vec!["session/system.wav".to_string()];
+    assert!(covers_tracks("mic", &mic));
+    assert!(covers_tracks("system", &system));
+    assert!(!covers_tracks("both", &mic));
+    assert!(!covers_tracks("both", &system));
+    assert!(!covers_tracks("mic", &system));
+    assert!(!covers_tracks("unknown", &mic));
+    assert!(covers_tracks("", &mic));
+    assert!(covers_tracks("both", &[mic, system].concat()));
 }

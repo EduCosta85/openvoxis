@@ -10,14 +10,16 @@ def shape(fields):
     return {"type": "object", "properties": fields, "required": list(fields), "additionalProperties": False}
 
 
-def schema(question):
+def schema(question, title_only=False):
     text = {"type": "string"}
     if question:
         return shape({"answer": text, "quote": text})
     item = shape({"kind": {"type": "string", "enum": ["decision", "task", "clarification", "topic", "question"]},
                   "text": text, "owner": text, "quote": text})
-    return shape({"title": text, "tags": {"type": "array", "items": text},
-                  "items": {"type": "array", "items": item}})
+    fields = {"title": text, "tags": {"type": "array", "maxItems": 6, "items": text}}
+    if not title_only:
+        fields["items"] = {"type": "array", "maxItems": 12, "items": item}
+    return shape(fields)
 
 
 def run(model, prompt):
@@ -32,8 +34,9 @@ def run(model, prompt):
             raise ValueError("Select an installed local Ollama model")
         if "completion" not in details.get("capabilities", []):
             raise ValueError("This model does not support text generation")
-        payload = json.dumps({"model": model, "stream": False, "format": schema(prompt.startswith("Answer")),
-                              "prompt": prompt, "options": {"temperature": 0}})
+        title_only = prompt.startswith("Return only JSON with a concise meeting title")
+        payload = json.dumps({"model": model, "stream": False, "format": schema(prompt.startswith("Answer"), title_only),
+                              "prompt": prompt, "options": {"temperature": 0, "num_predict": 256 if title_only else 1536}})
         conn.request("POST", "/api/generate", payload, {"Content-Type": "application/json"})
         response = conn.getresponse()
         if response.status != 200:
@@ -41,6 +44,17 @@ def run(model, prompt):
         return json.loads(json.loads(response.read(2_000_000))["response"])
     finally:
         conn.close()
+
+
+def explicit_kind(quote):
+    speech = re.sub(r"^(?:\[\d+:\d+\]\s*)?[^:\n]{1,64}:\s+", "", quote).strip().casefold()
+    if speech.endswith("?"):
+        return "question"
+    if re.match(r"(?:we (?:have )?(?:decided|agreed) to|(?:nós )?decidimos|ficou decidido que)\s+\w", speech):
+        return "decision"
+    if re.match(r"(?:(?:i will|i['’]ll) (?:send|share|prepare|update|review|check|write|create|schedule|test)|(?:eu )?vou (?:enviar|compartilhar|preparar|atualizar|revisar|verificar|escrever|criar|agendar|testar))\b", speech):
+        return "task"
+    return "topic"
 
 
 def verified(items, transcript):
@@ -53,6 +67,15 @@ def verified(items, transcript):
             continue
         if not text or not quote or quote not in transcript or text.casefold() in seen:
             continue
+        if kind == "topic":
+            kind = explicit_kind(quote)
+        if kind == "question":
+            # Use the same literal excerpt for live and final passes.
+            for line in transcript.splitlines():
+                turn = re.fullmatch(r"\[\d+:\d+\]\s+([^:]{1,64}:\s+(.+\?))", line.strip())
+                if turn and quote in (line.strip(), turn[1], turn[2]):
+                    quote = turn[1]
+                    break
         seen.add(text.casefold())
         yield {"kind": kind, "text": text, "quote": quote, "owner": str(item.get("owner") or "")}
 
@@ -110,7 +133,7 @@ def respond(data, generate=run):
     for source, part in chunks:
         task = ('Answer the question if supported. JSON {"answer":"","quote":""}. '
                 'Leave both empty when there is no evidence.' if question else
-                'Summarize topics, decisions, tasks, questions and clarifications. '
+                'Extract up to 12 distinct items. Use decision for agreements, task for commitments, question for open questions. Never repeat an item. '
                 'JSON {"title":"","tags":[""],"items":[{"kind":"topic|decision|task|question|clarification",'
                 '"text":"","owner":"","quote":""}]}')
         prompt = (task + " Return only JSON. Quote exact words from the transcript. "
@@ -132,7 +155,13 @@ def respond(data, generate=run):
         else:
             result["title"] = result["title"] or str(parsed.get("title") or "")[:150]
             result["tags"].extend(str(x) for x in parsed.get("tags", []) if isinstance(x, str))
-            result["items"].extend(verified(parsed.get("items", []), part))
+            checked = list(verified(parsed.get("items", []), part))
+            # Preserve short direct questions omitted by small local models.
+            for line in part.splitlines():
+                match = re.fullmatch(r"\[\d+:\d+\]\s+[^:]{1,64}:\s+([^.!?]{5,220}\?)\s*", line)
+                if match and len(checked) < 12 and not any(i["quote"] in line for i in checked):
+                    checked.append(dict(kind="question", text=match[1], quote=line.split("]",1)[1].strip(), owner=""))
+            result["items"].extend(checked)
     result["tags"] = list(dict.fromkeys(result["tags"]))[:10]
     return result
 

@@ -41,9 +41,13 @@ export function Metrics({pt}:{pt:boolean}){
 }
 
 export function StageTimes({id,pt}:{id:string;pt:boolean}){
+ const [partial,setPartial]=useState(false);
  const [times,setTimes]=useState<Record<string,number>>({});
  useEffect(()=>{
    let stale=false;
+   invoke<string>("extra",{id,key:"all_tracks"}).then(v=>{
+     if(!stale)setPartial(v==="no");
+   }).catch(()=>{if(!stale)setPartial(false)});
    invoke<string>("extra",{id,key:"durations"}).then(raw=>{
      if(!stale&&raw)setTimes(JSON.parse(raw));
    }).catch(()=>{if(!stale)setTimes({})});
@@ -53,10 +57,11 @@ export function StageTimes({id,pt}:{id:string;pt:boolean}){
    {models:"Carregar modelos",language:"Idioma",decode:"Transcrição",voices:"Vozes"}:
    {models:"Load models",language:"Language",decode:"Transcription",voices:"Voices"};
  const stages=Object.entries(times).filter(([name,n])=>labels[name]&&Number.isFinite(n)&&n>=0);
- if(!stages.length)return null;
+ const warning=partial?<p role="status">{pt?"Não foi possível confirmar fala em todos os canais. O áudio fica protegido contra limpeza por prazo.":"Speech could not be confirmed on every channel. Audio is protected from expiry."}</p>:null;
+ if(!stages.length)return warning;
  const max=Math.max(0.001,...stages.map(([,n])=>n));
- return <details>
+ return <>{warning}<details>
    <summary>{pt?"Tempo por etapa":"Stage timings"}</summary>
    {stages.map(([name,n])=><p key={name}>{labels[name]} <meter aria-label={labels[name]} min={0} max={max} value={n}/> {n.toFixed(2)} s</p>)}
- </details>
+ </details></>
 }

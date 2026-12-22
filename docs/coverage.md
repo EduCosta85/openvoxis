@@ -17,3 +17,13 @@ Each row describes a working path and its remaining acceptance criteria. CI comp
 ## Manual release gates
 
 Test with synthetic meetings on actual hardware. Compare time offsets at start and finish. Repeat with microphone permission refused, unplugged devices, suspension, missing models, unreadable inputs, interrupted transcription and a full disk. Confirm permissions, packaging, privacy defaults and offline behavior independently for both systems. Do not infer hardware support from a successful compile.
+
+## Local replay check
+
+With Ollama running and a local model installed, run the following command from the checkout.
+
+    python -m workers.assistant.replay tests/fixtures/meeting-pt.txt --labels tests/fixtures/labels-pt.json --model qwen2.5:0.5b --language Portuguese
+
+For English, remove the -pt suffix from both file names and use English as the language. These tiny synthetic cases check event category and timing only. Inspect text, owner and quote separately. The assistant refines generic topics with explicit English and Portuguese phrasing and keeps short direct questions from timestamped speech. Review all suggestions before relying on them.
+
+New recordings retain the selected source set. Expiry is blocked if a requested track is missing or lacks recognized speech. Earlier recordings and imported files use the available tracks.
