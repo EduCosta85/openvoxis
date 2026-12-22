@@ -5,7 +5,7 @@ import {Metrics,StageTimes} from "./Metrics";
 import {CallPrompt} from "./CallPrompt";
 import {timeline,currentSpeech,type Frame} from "./timeline";
 import {Screens,ScreenCard} from "./Screens";
-import {Retention} from "./Retention";
+import {Retention,DueAudio} from "./Retention";
 import {Voices,voices,showNames,type Profiles} from "./Voices";
 import {Assistant} from "./Assistant";
 import {invoke,convertFileSrc} from "@tauri-apps/api/core";
@@ -112,6 +112,7 @@ export function Simulator() {
   function finishReview(problem?:string){
     if(problem)setFailures(old=>[...old,review.slice(0,8)+" · "+problem]);
     setReview("");
+    window.dispatchEvent(new CustomEvent("retention-changed",{detail:{}}));
   }
   const tags=Array.from(new Set(rows.flatMap(row=>row.tags.split(",").map(x=>x.trim()).filter(Boolean)))).sort();
   const past = rows.filter(row => row !== active && (!speaker||row.transcript.includes("] "+speaker+": ")) && (!notesOnly||row.notes.trim()) && (!tag||row.tags.split(',').map(x=>x.trim()).includes(tag)) && (!stars || row.starred) &&
@@ -284,6 +285,7 @@ export function Simulator() {
       <label><input type="checkbox" checked={importScreens} disabled={busy||!!active||!!job} onChange={e=>setImportScreens(e.target.checked)}/>{pt?"Incluir telas e OCR do Recorder":"Include Recorder screenshots and OCR"}</label>
       <button disabled={busy||!!active||!!job} onClick={importFiles}>{pt?"Importar arquivos":"Import files"}</button>
     </div>
+    {!active&&!busy&&!review&&!job&&<DueAudio rows={rows} pt={pt}/>}
     {(!!queued.length||paused||!!job)&&<section>
       <h3>{pt?"Fila de transcrição":"Transcription queue"} · {queued.length}</h3>
       <button disabled={!!review} onClick={toggleQueue}>{paused?(pt?"Retomar fila":"Resume queue"):job?(pt?"Pausar após esta reunião":"Pause after this meeting"):(pt?"Pausar fila":"Pause queue")}</button>

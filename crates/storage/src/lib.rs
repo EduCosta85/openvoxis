@@ -418,6 +418,23 @@ fn merging_updates_previous_sessions_and_failed_publish_rolls_back() {
 }
 
 impl Store {
+    pub fn due_audio(&self, now: i64) -> Result<Vec<String>> {
+        let mut query = self.0.prepare(
+            "SELECT id FROM extras WHERE key='expires'
+            AND value=CAST(CAST(value AS INTEGER) AS TEXT)
+            AND CAST(value AS INTEGER) BETWEEN 0 AND ?1
+            ORDER BY CAST(value AS INTEGER)",
+        )?;
+        let rows = query.query_map([now], |r| r.get::<_, String>(0))?;
+        let mut ids = vec![];
+        for row in rows {
+            let id = row?;
+            if self.eligible(&id)? {
+                ids.push(id);
+            }
+        }
+        Ok(ids)
+    }
     pub fn eligible(&self, id: &str) -> Result<bool> {
         self.0.query_row(
             "SELECT EXISTS(
@@ -425,6 +442,10 @@ impl Store {
         WHERE d.id=?1 AND d.state='completed' AND length(trim(t.transcript))>0
         AND e.key='all_tracks' AND e.value='yes'
         AND NOT EXISTS(SELECT 1 FROM queue q WHERE q.id=d.id)
+        AND NOT EXISTS(SELECT 1 FROM extras a WHERE a.id=d.id AND a.key='assistant'
+            AND CASE WHEN json_valid(a.value) THEN
+            json_type(a.value)!='object' OR length(coalesce(json_extract(a.value,'$.reviewModel'),''))>0
+            ELSE 1 END)
         )",
             [id],
             |r| r.get(0),
@@ -545,4 +566,25 @@ fn voice_group_merges_atomically_and_keeps_longer_example() {
     assert_eq!(db.voices().unwrap()[0].1, "Alex");
     assert_eq!(db.examples(keys[0]).unwrap()[0].3, 3000);
     assert!(db.list(2).unwrap()[0].transcript.contains(keys[0]));
+}
+
+#[test]
+fn overdue_audio_excludes_unreadable_decisions_and_pending_reviews() {
+    let db = Store::open(Path::new(":memory:")).unwrap();
+    db.start(0).unwrap();
+    let id = db.list(0).unwrap()[0].id.clone();
+    db.stop(&id, 10).unwrap();
+    db.publish(&id, "complete").unwrap();
+    db.put(&id, "all_tracks", "yes").unwrap();
+    for invalid in ["-1", "10 days", "tomorrow", "", "0.5", "11"] {
+        db.put(&id, "expires", invalid).unwrap();
+        assert!(db.due_audio(10).unwrap().is_empty());
+    }
+    db.put(&id, "expires", "10").unwrap();
+    for state in ["invalid", "[]", r#"{"reviewModel":"local"}"#] {
+        db.put(&id, "assistant", state).unwrap();
+        assert!(db.due_audio(10).unwrap().is_empty());
+    }
+    db.put(&id, "assistant", "{}").unwrap();
+    assert_eq!(db.due_audio(10).unwrap(), vec![id]);
 }

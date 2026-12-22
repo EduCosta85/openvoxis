@@ -64,3 +64,5 @@ Abra uma reunião transcrita e escolha Sugerir título e tags. Configure um mode
 Para agrupar perfis, escolha no Banco de vozes o perfil que permanecerá, ajuste o nome, marque as outras vozes e confirme. O destino mantém os próprios vetores. Para cada reunião é mantido o trecho disponível mais longo. Ao ouvir uma voz aparecem até três opções de gravações diferentes, quando disponíveis. O agrupamento atualiza os rótulos históricos e não tem desfazer.
 
 A revisão preserva itens confirmados, resolvidos, descartados ou editados por você. Se a mesma ação aparecer na transcrição final com uma citação corrigida, o rascunho sem edição pode ir para Descartados e substituídos. Nessa seção, use Restaurar para recuperar o item. O relatório HTML deixa de fora os itens arquivados.
+
+A lista de áudios vencidos é reavaliada ao abrir a biblioteca e a cada hora. Ela independe da busca. Escolha manter, adiar ou confirmar a remoção das trilhas de cada reunião. A limpeza fica bloqueada se houver transcrição pendente, trilhas sem texto, revisão automática ainda pendente ou dados de revisão inválidos. A exclusão manual nos detalhes é uma ação distinta.

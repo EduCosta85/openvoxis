@@ -262,6 +262,29 @@ fn imports_legacy_without_touching_originals() {
 }
 
 #[tauri::command]
+pub fn due_audio(app: State<App>) -> Result<Vec<String>, String> {
+    let ids = app
+        .0
+        .lock()
+        .map_err(err)?
+        .due_audio(app.1.now_ms())
+        .map_err(err)?;
+    Ok(ids
+        .into_iter()
+        .filter(|id| {
+            if Uuid::parse_str(id).is_err() {
+                return false;
+            }
+            let folder = app.3.join(id);
+            !folder.is_symlink()
+                && ["mic.wav", "system.wav"]
+                    .iter()
+                    .any(|name| folder.join(name).is_file())
+        })
+        .collect())
+}
+
+#[tauri::command]
 pub fn retention(
     app: State<App>,
     id: String,
@@ -287,7 +310,11 @@ pub fn retention(
     let eligible = db.eligible(&key).map_err(err)?;
     let due = expiry >= 0 && expiry <= now;
     let mut deleted = false;
+    if confirm == Some(true) && (!due || !eligible) {
+        return Err("Audio is protected or the deadline changed".into());
+    }
     if due && eligible && confirm == Some(true) {
+        let _lease = jobs::Transcription::acquire()?;
         let dir = app.3.join(&key);
         if dir.is_symlink() {
             return Err("Linked directory".into());

@@ -226,6 +226,7 @@ fn main() {
             screen::share_event,
             screen::describe_frame,
             media::retention,
+            media::due_audio,
             media::import_files,
             media::remove_content,
             meeting::mark,

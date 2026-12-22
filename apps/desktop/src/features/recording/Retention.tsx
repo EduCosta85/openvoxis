@@ -4,16 +4,25 @@ import {useEffect,useState} from "react";
 type Policy={expiry:number;due:boolean;eligible:boolean;deleted:boolean};
 export function Retention({id,pt,onDeleted}:{id:string;pt:boolean;onDeleted:()=>void}){
  const [policy,setPolicy]=useState<Policy>();
+ const [confirming,setConfirming]=useState(false);
  const [error,setError]=useState("");
  function check(days?:number,confirm=false){
    invoke<Policy>("retention",{id,days,confirm}).then(p=>{
-     setPolicy(p);if(p.deleted)onDeleted();
+     setPolicy(p);setConfirming(false);setError("");
+     if(p.deleted)onDeleted();
+     if(days!==undefined||p.deleted)window.dispatchEvent(new CustomEvent("retention-changed",{detail:{id,deleted:p.deleted}}));
    }).catch(e=>setError(String(e)));
  }
  useEffect(()=>{
    check();
    const timer=setInterval(()=>check(),3600000);
-   return ()=>clearInterval(timer);
+   const changed=(evt:Event)=>{
+     const info=(evt as CustomEvent).detail;
+     if(info.id===id){if(info.deleted)onDeleted();else check()}
+     if(!info.id)check();
+   };
+   window.addEventListener("retention-changed",changed);
+   return ()=>{clearInterval(timer);window.removeEventListener("retention-changed",changed)};
  },[id]);
  if(error)return <p role="alert">{error}</p>;
  if(!policy)return null;
@@ -24,7 +33,39 @@ export function Retention({id,pt,onDeleted}:{id:string;pt:boolean;onDeleted:()=>
      <option value="-1">{pt?"Nunca apagar":"Keep forever"}</option>
      {[0,7,30,90,365].map(n=><option key={n} value={n}>{n} {pt?"dias":"days"}</option>)}
    </select>
-   {!policy.eligible&&<p>{pt?"Áudio protegido até concluir todas as trilhas.":"Audio protected until all tracks have text."}</p>}
-   {policy.due&&policy.eligible&&<button className="danger" onClick={()=>check(undefined,true)}>{pt?"Confirmar exclusão do áudio vencido":"Confirm removal of expired audio"}</button>}
+   {!policy.eligible&&<p>{pt?"Áudio protegido. Verifique as trilhas e revisões pendentes.":"Audio protected. Check track coverage and pending reviews."}</p>}
+   {policy.due&&policy.eligible&&<button className="danger" onClick={()=>confirming?check(undefined,true):setConfirming(true)}>{confirming?(pt?"Confirmar exclusão permanente":"Confirm permanent deletion"):(pt?"Excluir áudio vencido":"Delete expired audio")}</button>}
+   {confirming&&<button onClick={()=>setConfirming(false)}>{pt?"Cancelar":"Cancel"}</button>}
  </div>
+}
+
+export function DueAudio({rows,pt}:{rows:{id:string;title:string;started_ms:number}[];pt:boolean}){
+ const [due,setDue]=useState<string[]>([]);
+ const [error,setError]=useState("");
+ useEffect(()=>{
+   let generation=0;
+   const refresh=()=>{
+     const current=++generation;
+     invoke<string[]>("due_audio").then(ids=>{
+       if(current===generation){setDue(ids);setError("")}
+     }).catch(e=>{if(current===generation)setError(String(e))});
+   };
+   refresh();
+   const timer=setInterval(refresh,3600000);
+   window.addEventListener("retention-changed",refresh);
+   return ()=>{generation++;clearInterval(timer);window.removeEventListener("retention-changed",refresh)};
+ },[rows]);
+ if(error)return <p role="alert">{error}</p>;
+ if(!due.length)return null;
+ return <details>
+   <summary>{pt?"Áudios com prazo vencido":"Expired audio"} · {due.length}</summary>
+   <p>{pt?"Escolha manter, adiar ou apagar as trilhas. A transcrição permanece.":"Keep audio, extend the deadline or delete tracks. The transcript stays."}</p>
+   {due.map(id=>{
+     const row=rows.find(item=>item.id===id);
+     return row&&<article key={id}>
+       <strong>{row.title||new Date(row.started_ms).toLocaleString()}</strong>
+       <Retention id={id} pt={pt} onDeleted={()=>setDue(old=>old.filter(key=>key!==id))}/>
+     </article>;
+   })}
+ </details>;
 }
