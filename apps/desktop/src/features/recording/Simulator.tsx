@@ -1,11 +1,12 @@
 import {Metrics} from "./Metrics";
 import {CallPrompt} from "./CallPrompt";
-import {Screens} from "./Screens";
+import {timeline,currentSpeech,type Frame} from "./timeline";
+import {Screens,ScreenCard} from "./Screens";
 import {Retention} from "./Retention";
 import {Voices,voices,showNames,type Profiles} from "./Voices";
 import {Assistant} from "./Assistant";
 import {invoke,convertFileSrc} from "@tauri-apps/api/core";
-import {useEffect, useState, useRef} from "react";
+import {useEffect, useState, useRef, useMemo} from "react";
 import {sessions, type Session} from "../../ipc/sessions";
 import {messages} from "../../locales";
 
@@ -206,7 +207,7 @@ export function Simulator() {
     {!busy && !past.length && <p>{t.empty}</p>}
     {past.map(row => <div key={row.id}><article>
       <time>{row.starred && "★ "}{row.title && row.title+" · "}{new Date(row.started_ms).toLocaleString(lang,{timeZone:zone||undefined})}</time>
-      <span>{row.status === "interrupted" ? "—" : duration(row.duration_ms)}</span>
+      <span>{row.status === "interrupted" && !row.duration_ms ? "—" : duration(row.duration_ms)}</span>
       <b>{t[row.status]}</b>
     </article><Tracks row={{...row,transcript:showNames(row.transcript,profiles)}} pt={pt} locked={!!job} remove={()=>setRows(prev=>prev.filter(r=>r.id!==row.id))} update={patch=>setRows(current=>current.map(item=>item.id===row.id?{...item,...patch}:item))}/></div>)}
   </main>;
@@ -253,6 +254,10 @@ function Tracks({row,pt,update,locked,remove}:{locked:boolean;remove:()=>void;ro
   const [message,setMessage]=useState("");
   const [draft,setDraft]=useState({title:row.title,notes:row.notes,tags:row.tags,starred:row.starred});
   useEffect(()=>{void invoke<string[]>("tracks",{id}).then(setPaths).catch(e=>setMessage(String(e)))},[id]);
+  const [opened,setOpened]=useState(false);
+  const [frames,setFrames]=useState<Frame[]>([]);
+  const moments=useMemo(()=>opened?timeline(row.transcript,draft.notes,frames):[],[opened,row.transcript,draft.notes,frames]);
+  const current=currentSpeech(moments,at);
   const [scope,setScope]=useState("");
   async function erase(){
     pause();
@@ -283,7 +288,7 @@ function Tracks({row,pt,update,locked,remove}:{locked:boolean;remove:()=>void;ro
     } catch(e){setMessage(String(e))}
     finally{setPending(false)}
   }
-  return <details onToggle={e=>{if(!e.currentTarget.open) pause()}}>
+  return <details onToggle={e=>{setOpened(e.currentTarget.open);if(!e.currentTarget.open) pause()}}>
     <summary>{pt?"Detalhes e anotações":"Details and notes"} · {paths.length} {pt?"trilha(s)":"track(s)"}</summary>
     {paths.length>0 && <div className="transport">
       <button type="button" onClick={()=>playing?pause():void play(at)}>
@@ -303,9 +308,9 @@ function Tracks({row,pt,update,locked,remove}:{locked:boolean;remove:()=>void;ro
         src={convertFileSrc(path)}/>
     </label>)}
     {!!paths.length&&!pending&&!locked&&<Retention key={row.transcript.length} id={id} pt={pt} onDeleted={()=>{pause();players.current=[];setPaths([])}}/>}
-    <Screens id={id} pt={pt} at={at} jump={paths.length?t=>void play(t):undefined}/>
-    <Assistant key={id} id={id} pt={pt} transcript={row.transcript} notes={draft.notes}
-      suggest={(title,tags)=>setDraft({...draft,title:title||draft.title,tags:tags||draft.tags})}/>
+    {opened&&<Screens onFrames={setFrames} id={id} pt={pt} at={at} jump={paths.length?t=>void play(t):undefined}/>}
+    {opened&&<Assistant key={id} id={id} pt={pt} transcript={row.transcript} notes={draft.notes}
+      suggest={(title,tags)=>setDraft({...draft,title:title||draft.title,tags:tags||draft.tags})}/>}
     <div className="fields">
       <label>{pt?"Título":"Title"}<input value={draft.title} onChange={e=>setDraft({...draft,title:e.target.value})}/></label>
       <label>Tags<input value={draft.tags} onChange={e=>setDraft({...draft,tags:e.target.value})}/></label>
@@ -328,12 +333,13 @@ function Tracks({row,pt,update,locked,remove}:{locked:boolean;remove:()=>void;ro
       <button onClick={()=>navigator.clipboard.writeText(row.transcript).catch(e=>setMessage(String(e)))}>
         {pt?"Copiar transcrição":"Copy transcript"}
       </button>
-      {row.transcript.split("\n").map((line,index)=>{
-        const match=/^\[(\d+):(\d+)\]/.exec(line);
-        if(!match || !paths.length)return <p key={index}>{line}</p>;
-        const seconds=Number(match[1])*60+Number(match[2]);
-        return <button key={index} className="utterance" onClick={()=>void play(seconds)}>{line}</button>;
-      })}
     </>}
+    {!!moments.length&&<section>
+      <h3>{pt?"Linha do tempo":"Timeline"}</h3>
+      {moments.map((m,index)=>m.kind==="screen"?
+        <ScreenCard key={index} frame={m.frame} pt={pt} jump={paths.length?t=>void play(t):undefined}/>:
+        <button key={index} className={"utterance "+m.kind} aria-current={current===index?"time":undefined}
+          disabled={!paths.length} onClick={()=>void play(m.at)}>{m.kind==="note"?"★ ":""}{m.line}</button>)}
+    </section>}
   </details>;
 }

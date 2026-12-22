@@ -1,8 +1,8 @@
 import {invoke,convertFileSrc} from "@tauri-apps/api/core";
 import {useState,useEffect,useRef} from "react";
 
-type Frame={at:number;path?:string;text:string;error?:string};
-export function Screens({id,at,pt,jump,live}:{live?:boolean;id:string;at:number;pt:boolean;jump?:(time:number)=>void}){
+import type {Frame} from "./timeline";
+export function Screens({id,at,pt,jump,live,onFrames}:{onFrames?:(frames:Frame[])=>void;live?:boolean;id:string;at:number;pt:boolean;jump?:(time:number)=>void}){
  const [images,setImages]=useState<Frame[]>([]);
  const [busy,setBusy]=useState(false);
  const [clear,setClear]=useState(false);
@@ -39,7 +39,10 @@ export function Screens({id,at,pt,jump,live}:{live?:boolean;id:string;at:number;
  const mac=/Mac/.test(navigator.platform);
  async function refresh(){
    const raw=await invoke<string>("extra",{id,key:"screens"});
-   setImages(raw?JSON.parse(raw):[]);
+   const frames:Frame[]=raw?JSON.parse(raw):[];
+   const valid=frames.filter(f=>f&&typeof f.text==="string"&&Number.isFinite(f.at)&&f.at>=0);
+   setImages(valid);
+   onFrames?.(valid);
  }
  useEffect(()=>{void refresh().catch(e=>setError(String(e)))},[id]);
  async function action(mode:"capture"|"choose"|"delete"){
@@ -77,12 +80,16 @@ export function Screens({id,at,pt,jump,live}:{live?:boolean;id:string;at:number;
     </button>}
    </fieldset>
    <p role="status">{busy?"…":""}</p>
-   {images.map((frame,i)=><div key={i}>
+   {images.map((frame,i)=><ScreenCard key={i} frame={frame} pt={pt} jump={jump}/>)}
+ </details></>
+}
+
+export function ScreenCard({frame,pt,jump}:{frame:Frame;pt:boolean;jump?:(time:number)=>void}){
+ return <div>
      <button disabled={!jump} onClick={()=>jump?.(frame.at)}>{Math.floor(frame.at/60)}:{String(frame.at%60).padStart(2,"0")}</button>
      {frame.path?<details><summary><img loading="lazy" width="144" alt="" src={convertFileSrc(frame.path)}/></summary>
        <img loading="lazy" width="100%" alt={pt?"Captura":"Screenshot"} src={convertFileSrc(frame.path)}/></details>:<p>{pt?"Imagem removida":"Image removed"}</p>}
      {!!frame.error&&<p>{frame.error}</p>}
      {frame.text.length>320?<details><summary>{frame.text.slice(0,160)}…</summary><pre>{frame.text}</pre></details>:<pre>{frame.text}</pre>}
-   </div>)}
- </details></>
+ </div>
 }

@@ -19,7 +19,7 @@ pnpm install --frozen-lockfile
 pnpm desktop
 ~~~
 
-The Tauri window provides the Rust session commands. Opening the Vite URL alone cannot access them. The application stores metadata in demo.sqlite and separate 48 kHz mono PCM files under meetings/<id>/ in the app data directory for io.github.educosta85.openvoxis. Quitting during capture marks the session interrupted on next launch. The WAV header is checkpointed about once per second. A crash can lose the latest unflushed audio.
+The Tauri window provides the Rust session commands. Opening the Vite URL alone cannot access them. The application stores metadata in demo.sqlite and separate 48 kHz mono PCM files under meetings/<id>/ in the app data directory for io.github.educosta85.openvoxis. Quitting during capture marks the session interrupted on next launch. The WAV header is checkpointed about once per second. On restart, queued interrupted native recordings with an unset duration are checked for stale WAV sizes. Recovery uses complete PCM samples already on disk. Audio that never reached the file is lost.
 
 ## Working with meetings
 

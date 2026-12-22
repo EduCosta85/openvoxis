@@ -359,3 +359,74 @@ pub fn inputs() -> Result<Vec<(String, String)>> {
         })
         .collect())
 }
+
+/// Only for interrupted native captures. Imports may contain additional RIFF chunks.
+pub fn recover_wav(path: &Path) -> std::io::Result<u64> {
+    use std::io::{Error, ErrorKind, Read, Seek, SeekFrom, Write};
+    let invalid = || Error::new(ErrorKind::InvalidData, "Unexpected capture format");
+    if !std::fs::symlink_metadata(path)?.is_file() {
+        return Err(invalid());
+    }
+    let mut file = std::fs::OpenOptions::new()
+        .read(true)
+        .write(true)
+        .open(path)?;
+    let mut head = [0u8; 44];
+    file.read_exact(&mut head)?;
+    if &head[..4] != b"RIFF"
+        || &head[8..40] != b"WAVEfmt \x10\0\0\0\x01\0\x01\0\x80\xbb\0\0\0\x77\x01\0\x02\0\x10\0data"
+    {
+        return Err(invalid());
+    }
+    let bytes = u32::try_from((file.metadata()?.len() - 44) & !1).map_err(|_| invalid())?;
+    let size = bytes.checked_add(36).ok_or_else(invalid)?;
+    if head[4..8] != size.to_le_bytes() || head[40..44] != bytes.to_le_bytes() {
+        file.seek(SeekFrom::Start(40))?;
+        file.write_all(&bytes.to_le_bytes())?;
+        file.seek(SeekFrom::Start(4))?;
+        file.write_all(&size.to_le_bytes())?;
+        file.sync_data()?;
+    }
+    Ok((bytes as u64) * 1000 / (2 * RATE as u64))
+}
+
+#[test]
+fn checkpoint_recovery_preserves_pcm_and_ignores_partial_sample() {
+    use std::io::Write;
+    let path = std::env::temp_dir().join(format!(
+        "ov-crash-{}-{:?}.wav",
+        std::process::id(),
+        thread::current().id()
+    ));
+    let mut wav = WavWriter::create(
+        &path,
+        WavSpec {
+            channels: 1,
+            sample_rate: RATE,
+            bits_per_sample: 16,
+            sample_format: hound::SampleFormat::Int,
+        },
+    )
+    .unwrap();
+    for _ in 0..48 {
+        wav.write_sample(123i16).unwrap();
+    }
+    wav.finalize().unwrap();
+    std::fs::OpenOptions::new()
+        .append(true)
+        .open(&path)
+        .unwrap()
+        .write_all(&[0; 97])
+        .unwrap();
+    for _ in 0..2 {
+        assert_eq!(recover_wav(&path).unwrap(), 2);
+    }
+    let mut reader = hound::WavReader::open(&path).unwrap();
+    assert_eq!(reader.duration(), 96);
+    assert_eq!(reader.samples::<i16>().next().unwrap().unwrap(), 123);
+    drop(reader);
+    std::fs::write(&path, [1u8; 100]).unwrap();
+    assert!(recover_wav(&path).is_err());
+    assert_eq!(std::fs::read(&path).unwrap(), [1u8; 100]);
+    std::fs::remove_file(path).unwrap();
+}

@@ -140,8 +140,26 @@ fn main() {
             lock.try_lock()
                 .map_err(|e| std::io::Error::other(format!("Cannot acquire session lock: {e}")))?;
             app.manage(lock);
+            let db = Store::open(&dir.join("demo.sqlite"))?;
+            let meetings = dir.join("meetings");
+            for id in db.interrupted_audio()? {
+                if uuid::Uuid::parse_str(&id).is_err() || meetings.is_symlink() {
+                    continue;
+                }
+                let folder = meetings.join(&id);
+                if folder.is_symlink() {
+                    continue;
+                }
+                let duration = ["mic.wav", "system.wav"]
+                    .into_iter()
+                    .filter_map(|name| platform::capture::recover_wav(&folder.join(name)).ok())
+                    .max();
+                if let Some(ms) = duration {
+                    db.recovered(&id, ms)?;
+                }
+            }
             app.manage(App(
-                Mutex::new(Store::open(&dir.join("demo.sqlite"))?),
+                Mutex::new(db),
                 DemoClock::default(),
                 Mutex::new(None),
                 dir.join("meetings"),

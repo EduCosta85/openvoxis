@@ -21,10 +21,8 @@ impl Store {
  id TEXT PRIMARY KEY REFERENCES demos(id) ON DELETE CASCADE,
  title TEXT DEFAULT '', notes TEXT DEFAULT '', tags TEXT DEFAULT '',
  starred INTEGER DEFAULT 0, transcript TEXT DEFAULT '');
- CREATE TRIGGER IF NOT EXISTS dequeue_update AFTER UPDATE OF transcript ON details
- WHEN length(trim(new.transcript))>0 BEGIN DELETE FROM queue WHERE id=new.id; END;
- CREATE TRIGGER IF NOT EXISTS dequeue_insert AFTER INSERT ON details
- WHEN length(trim(new.transcript))>0 BEGIN DELETE FROM queue WHERE id=new.id; END;
+ DROP TRIGGER IF EXISTS dequeue_update;
+ DROP TRIGGER IF EXISTS dequeue_insert;
  UPDATE demos SET state='interrupted' WHERE state='running';
  COMMIT;",
         )?;
@@ -71,12 +69,14 @@ impl Store {
         if text.trim().is_empty() {
             return Err(rusqlite::Error::InvalidQuery);
         }
-        self.0.execute(
+        let tx = self.0.unchecked_transaction()?;
+        tx.execute(
             "INSERT INTO details(id,transcript) VALUES(?1,?2)
  ON CONFLICT(id) DO UPDATE SET transcript=excluded.transcript",
             params![id, text],
         )?;
-        Ok(())
+        tx.execute("DELETE FROM queue WHERE id=?1", [id])?;
+        tx.commit()
     }
     pub fn list(&self, now: i64) -> Result<Vec<Session>> {
         let mut q = self
@@ -184,6 +184,20 @@ impl Store {
             |r| r.get(0),
         )
     }
+    pub fn interrupted_audio(&self) -> Result<Vec<String>> {
+        let mut q = self.0.prepare(
+            "SELECT id FROM demos JOIN queue USING(id) WHERE state='interrupted' AND duration=0",
+        )?;
+        let rows = q.query_map([], |r| r.get(0))?;
+        rows.collect()
+    }
+    pub fn recovered(&self, id: &str, duration: u64) -> Result<()> {
+        self.0.execute(
+            "UPDATE demos SET duration=?2 WHERE id=?1 AND state='interrupted' AND duration=0",
+            params![id, duration],
+        )?;
+        Ok(())
+    }
     pub fn pending(&self) -> Result<Vec<String>> {
         let mut q = self
             .0
@@ -261,6 +275,7 @@ impl Store {
             )?;
         }
         tx.execute("INSERT INTO details(id,transcript) VALUES(?1,?2) ON CONFLICT(id) DO UPDATE SET transcript=excluded.transcript",params![id,text])?;
+        tx.execute("DELETE FROM queue WHERE id=?1", [id])?;
         tx.commit()
     }
     pub fn rename_voice(&self, id: &str, name: &str) -> Result<()> {
@@ -308,7 +323,9 @@ fn merging_updates_previous_sessions_and_failed_publish_rolls_back() {
     assert!(db.voices().unwrap().is_empty());
     db.publish_voices(id, "[00:00] voice-abcdef: demo", profiles)
         .unwrap();
+    db.enqueue(id).unwrap();
     db.merge_voice("voice-abcdef", "voice-123456").unwrap();
+    assert_eq!(db.pending().unwrap(), vec![id.clone()]);
     assert_eq!(
         db.list(2).unwrap()[0].transcript,
         "[00:00] voice-123456: demo"
@@ -355,4 +372,21 @@ impl Store {
         self.0.execute("INSERT INTO details(id,notes)VALUES(?1,?2) ON CONFLICT(id) DO UPDATE SET notes=trim(notes||char(10)||excluded.notes)",params![id,line])?;
         Ok(())
     }
+}
+
+#[test]
+fn repair_only_targets_interrupted_queued_sessions() {
+    let db = Store::open(Path::new(":memory:")).unwrap();
+    db.start(0).unwrap();
+    let id = db.list(0).unwrap()[0].id.clone();
+    db.enqueue(&id).unwrap();
+    assert!(db.interrupted_audio().unwrap().is_empty());
+    db.interrupt(&id).unwrap();
+    assert_eq!(db.interrupted_audio().unwrap(), vec![id.clone()]);
+    db.recovered(&id, 1234).unwrap();
+    assert_eq!(db.list(0).unwrap()[0].duration_ms, 1234);
+    assert!(db.interrupted_audio().unwrap().is_empty());
+    assert_eq!(db.pending().unwrap(), vec![id.clone()]);
+    db.publish(&id, "recovered").unwrap();
+    assert!(db.pending().unwrap().is_empty());
 }
