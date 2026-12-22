@@ -42,3 +42,5 @@ Em Vozes, silêncio e eco, ajuste a pausa usada para dividir os trechos e a simi
 ## Fila de transcrição
 
 Pause a fila para concluir a reunião em processamento e adiar as seguintes. A pausa permanece após reiniciar. Retome pelo painel da fila. Depois de três tentativas, use Transcrever localmente nos detalhes da reunião. A fila de revisão do assistente é independente.
+
+Em Diagnóstico local, CPU e memória incluem processos filhos. GPU mostra a utilização do dispositivo mais ocupado no Mac ou do motor mais ocupado no Windows, incluindo outros aplicativos. A falta de um contador aparece como indisponível. Em reuniões transcritas nesta versão, abra Tempo por etapa para consultar os tempos medidos no processamento final.

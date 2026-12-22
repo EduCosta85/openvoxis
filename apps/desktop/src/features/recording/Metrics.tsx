@@ -1,7 +1,7 @@
 import {useState,useEffect} from "react";
 import {invoke} from "@tauri-apps/api/core";
 
-type Sample=[number,number,number];
+type Sample=[number,number,number,number|null];
 export function Metrics({pt}:{pt:boolean}){
  const [samples,setSamples]=useState<Sample[]>([]);
  const [error,setError]=useState("");
@@ -21,7 +21,7 @@ export function Metrics({pt}:{pt:boolean}){
  const latest=samples.at(-1);
  if(!latest||error)return <p>{error||"…"}</p>;
  return <div className="filters">
-   {[0,1].map(k=>{
+   {([0,1] as const).map(k=>{
       const max=Math.max(1,...samples.map(x=>x[k]));
       return <div key={k}>
         <b>{k===0?"CPU "+(samples.length<2?"…":latest[k].toFixed(1)+"%"):(latest[k]/1048576).toFixed(0)+" MiB"}</b>
@@ -30,6 +30,33 @@ export function Metrics({pt}:{pt:boolean}){
         </svg>
       </div>
    })}
+   <div>
+     <b>{pt?"GPU do sistema":"System GPU"} · {latest[3]===null?(pt?"Indisponível":"Unavailable"):latest[3]+"%"}</b>
+     <svg viewBox="0 0 240 54" width="240" height="54" style={{display:"block"}}>
+       {samples.map((x,i)=>x[3]!==null&&<rect key={i} x={i*4} width={3} height={x[3]/2+1} y={52-x[3]/2} fill="#227a64"/>)}
+     </svg>
+   </div>
    <span>{latest[2]} {pt?"processos":"processes"}</span>
  </div>
+}
+
+export function StageTimes({id,pt}:{id:string;pt:boolean}){
+ const [times,setTimes]=useState<Record<string,number>>({});
+ useEffect(()=>{
+   let stale=false;
+   invoke<string>("extra",{id,key:"durations"}).then(raw=>{
+     if(!stale&&raw)setTimes(JSON.parse(raw));
+   }).catch(()=>{if(!stale)setTimes({})});
+   return ()=>{stale=true};
+ },[id]);
+ const labels:Record<string,string>=pt?
+   {models:"Carregar modelos",language:"Idioma",decode:"Transcrição",voices:"Vozes"}:
+   {models:"Load models",language:"Language",decode:"Transcription",voices:"Voices"};
+ const stages=Object.entries(times).filter(([name,n])=>labels[name]&&Number.isFinite(n)&&n>=0);
+ if(!stages.length)return null;
+ const max=Math.max(0.001,...stages.map(([,n])=>n));
+ return <details>
+   <summary>{pt?"Tempo por etapa":"Stage timings"}</summary>
+   {stages.map(([name,n])=><p key={name}>{labels[name]} <meter aria-label={labels[name]} min={0} max={max} value={n}/> {n.toFixed(2)} s</p>)}
+ </details>
 }

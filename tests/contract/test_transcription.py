@@ -53,3 +53,11 @@ class Transcription(unittest.TestCase):
         text = "please send the final proposal"
         with patch.dict("os.environ", OPENVOXIS_ECHO="off"):
             self.assertEqual(len(preview({"a":[(0,"mic",text),(0,"system",text)]})),2)
+
+    def test_decode_time_does_not_invent_voice_measurements(self):
+        model = Mock()
+        model.transcribe.return_value = ([SimpleNamespace(start=0, text="ok")], None)
+        durations = {}
+        transcript(model, [Path("mic.wav")], durations=durations)
+        self.assertGreaterEqual(durations["decode"],0)
+        self.assertNotIn("voices",durations)

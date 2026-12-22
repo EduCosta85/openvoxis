@@ -1,6 +1,6 @@
 import {SpeechSettings} from "./SpeechSettings";
 import {ModelSettings} from "./ModelSettings";
-import {Metrics} from "./Metrics";
+import {Metrics,StageTimes} from "./Metrics";
 import {CallPrompt} from "./CallPrompt";
 import {timeline,currentSpeech,type Frame} from "./timeline";
 import {Screens,ScreenCard} from "./Screens";
@@ -380,6 +380,7 @@ function Tracks({row,pt,update,locked,remove,reviewing}:{reviewing:boolean;locke
         src={convertFileSrc(path)}/>
     </label>)}
     {!!paths.length&&!pending&&!locked&&<Retention key={row.transcript.length} id={id} pt={pt} onDeleted={()=>{pause();players.current=[];setPaths([])}}/>}
+    {opened&&row.transcript&&!pending&&!locked&&<StageTimes id={id} pt={pt}/>}
     {opened&&<Screens onFrames={setFrames} id={id} pt={pt} at={at} jump={paths.length?t=>void play(t):undefined}/>}
     {opened&&!reviewing&&<Assistant key={id} id={id} pt={pt} transcript={row.transcript} notes={draft.notes}
       suggest={(title,tags)=>setDraft({...draft,title:title||draft.title,tags:tags||draft.tags})}/>}

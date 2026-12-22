@@ -3,6 +3,7 @@ from pathlib import Path
 import sys
 import json
 import wave
+from time import perf_counter
 from collections import Counter
 import os
 
@@ -50,14 +51,21 @@ def merge(turns):
         yield f"[{int(at)//60:02d}:{int(at)%60:02d}] {name}: {text}"
 
 
-def transcript(model, paths, voices=None, heard=None, detect=False):
+def transcript(model, paths, voices=None, heard=None, detect=False, durations=None):
+    if durations is None:
+        durations = {}
+    durations.update({"decode": 0.0})
     lines = []
     for path in paths:
         language = os.getenv("OPENVOXIS_LANGUAGE") or None
         if detect:
+            before = perf_counter()
             language = language_for(model, path, language)
+            durations["language"] = durations.get("language", 0) + perf_counter() - before
             if language is None:
                 continue
+        voice_seconds = 0.0
+        started = perf_counter()
         segments, _ = model.transcribe(str(path), language=language, vad_filter=True,
             vad_parameters={"min_silence_duration_ms": int(os.getenv("OPENVOXIS_SILENCE", "2000"))},
                                        condition_on_previous_text=False)
@@ -65,8 +73,15 @@ def transcript(model, paths, voices=None, heard=None, detect=False):
             if segment.text.strip():
                 if heard is not None:
                     heard.add(path.stem)
-                name = voices.label(path, segment.start, segment.end) if voices else path.stem
+                name = path.stem
+                if voices:
+                    before = perf_counter()
+                    name = voices.label(path, segment.start, segment.end)
+                    voice_seconds += perf_counter() - before
                 lines.append((segment.start, path.stem, name, segment.text.strip()))
+        durations["decode"] += max(0, perf_counter() - started - voice_seconds)
+        if voices:
+            durations["voices"] = durations.get("voices", 0) + voice_seconds
     if not lines:
         raise ValueError("No speech detected")
     return "\n".join(merge(lines))
@@ -78,13 +93,15 @@ if __name__ == "__main__":
     model_path = Path(sys.argv[1])
     if not (model_path / "model.bin").is_file():
         raise ValueError("Missing local CTranslate2 model")
+    boot = perf_counter()
     engine = WhisperModel(str(model_path), device="cpu", compute_type="int8", local_files_only=True)
     voices = None
     if os.getenv("OPENVOXIS_VOICES"):
         voices = Voices(os.environ["OPENVOXIS_VOICES"], json.load(sys.stdin.buffer))
+    durations = {"models": perf_counter() - boot}
     heard = set()
-    text = transcript(engine, [Path(p) for p in sys.argv[2:]], voices, heard, detect=True)
+    text = transcript(engine, [Path(p) for p in sys.argv[2:]], voices, heard, detect=True, durations=durations)
     if os.getenv("OPENVOXIS_STRUCTURED"):
-        text = json.dumps({"text": text, "complete": len(heard) == len(sys.argv[2:]), "profiles": voices.new if voices else {},
+        text = json.dumps({"text": text, "durations": durations, "complete": len(heard) == len(sys.argv[2:]), "profiles": voices.new if voices else {},
                            "examples": voices.examples if voices else {}})
     sys.stdout.buffer.write(text.encode("utf-8"))

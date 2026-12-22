@@ -1,4 +1,5 @@
 #![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
+mod gpu;
 mod jobs;
 mod live;
 mod media;
@@ -370,6 +371,10 @@ async fn transcribe(
         )
         .map_err(|e| e.to_string())?;
     let db = app.0.lock().map_err(|_| "Storage unavailable")?;
+    if let Some(durations) = result.get("durations") {
+        db.put(&id, "durations", &durations.to_string())
+            .map_err(|e| e.to_string())?;
+    }
     if result["complete"] == true {
         db.put(&id, "all_tracks", "yes")
             .map_err(|e| e.to_string())?;
@@ -603,7 +608,7 @@ fn diagnostics(app: State<App>) -> serde_json::Value {
 }
 
 #[tauri::command]
-async fn resources() -> Result<(f32, u64, usize), String> {
+async fn resources() -> Result<(f32, u64, usize, Option<u32>), String> {
     tauri::async_runtime::spawn_blocking(|| {
         use std::sync::OnceLock;
         use sysinfo::{ProcessesToUpdate, System};
@@ -634,7 +639,8 @@ async fn resources() -> Result<(f32, u64, usize), String> {
                 memory += process.memory();
             }
         }
-        Ok((cpu, memory, ids.len()))
+        drop(system);
+        Ok((cpu, memory, ids.len(), gpu::sample()))
     })
     .await
     .map_err(|e| e.to_string())?
