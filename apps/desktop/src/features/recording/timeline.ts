@@ -1,4 +1,4 @@
-export type Frame = {at:number;path?:string|null;text:string;error?:string};
+export type Frame = {description?:string;type?:"screen"|"share_start"|"share_end"|"figure";at:number;path?:string|null;text:string;error?:string};
 export type Moment =
   | {kind:"speech"|"note";at:number;line:string}
   | {kind:"screen";at:number;frame:Frame};

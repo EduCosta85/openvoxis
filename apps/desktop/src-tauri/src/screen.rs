@@ -129,7 +129,12 @@ pub async fn add_screen(
             serde_json::from_str(&raw).map_err(|e| e.to_string())?
         };
         events.push(json!({"at":at,"path":path,"text":result.unwrap_or_default(),"error":problem}));
-        events.sort_by_key(|e| e["at"].as_u64());
+        events.sort_by(|a, b| {
+            a["at"]
+                .as_f64()
+                .partial_cmp(&b["at"].as_f64())
+                .unwrap_or(std::cmp::Ordering::Equal)
+        });
         db.put(&key, "screens", &json!(events).to_string())
             .map_err(|e| e.to_string())?;
         pending.0 = None;
@@ -300,4 +305,81 @@ fn automatic_snapshots_discard_only_exact_repeats_and_clean_up() {
     assert!(!next.exists());
     fs::remove_file(first).unwrap();
     fs::remove_dir(dir).unwrap();
+}
+
+#[tauri::command]
+pub async fn describe_frame(
+    app: tauri::AppHandle,
+    id: String,
+    expected: String,
+    model: String,
+    pt: bool,
+) -> Result<(), String> {
+    let key = uuid::Uuid::parse_str(&id)
+        .map_err(|e| e.to_string())?
+        .to_string();
+    let state = app.state::<App>();
+    let python = models::python(state.3.parent().ok_or("Missing data directory")?)?;
+    let dir = state.3.join(&key);
+    let raw = state
+        .0
+        .lock()
+        .map_err(|_| "Storage unavailable")?
+        .get(&key, "screens")
+        .map_err(|e| e.to_string())?;
+    let events: Vec<Value> = serde_json::from_str(&raw).map_err(|e| e.to_string())?;
+    let path = PathBuf::from(
+        events
+            .iter()
+            .find(|e| e["path"].as_str() == Some(expected.as_str()))
+            .and_then(|item| item["path"].as_str())
+            .ok_or("Missing image")?,
+    );
+    if dir.is_symlink()
+        || path.parent() != Some(&dir)
+        || !path.is_file()
+        || path.is_symlink()
+        || !path
+            .file_name()
+            .is_some_and(|name| name.to_string_lossy().starts_with("screen-"))
+        || path.extension().is_none_or(|ext| ext != "png")
+    {
+        return Err("Invalid screen path".into());
+    }
+    let image = path.clone();
+    let output = tauri::async_runtime::spawn_blocking(move || {
+        std::process::Command::new(python)
+            .args([
+                "-I",
+                "-X",
+                "utf8",
+                "-c",
+                include_str!("../../../../workers/assistant/figure.py"),
+                &model,
+                if pt { "pt" } else { "en" },
+            ])
+            .arg(image)
+            .output()
+    })
+    .await
+    .map_err(|e| e.to_string())?
+    .map_err(|e| e.to_string())?;
+    if !output.status.success() {
+        return Err(String::from_utf8_lossy(&output.stderr)
+            .lines()
+            .last()
+            .unwrap_or("Vision model error")
+            .to_string());
+    }
+    let db = state.0.lock().map_err(|_| "Storage unavailable")?;
+    let latest = db.get(&key, "screens").map_err(|e| e.to_string())?;
+    let mut events: Vec<Value> = serde_json::from_str(&latest).map_err(|e| e.to_string())?;
+    let entry = events
+        .iter_mut()
+        .find(|item| item["path"].as_str() == path.to_str())
+        .ok_or("Image removed")?;
+    entry["description"] =
+        Value::String(String::from_utf8_lossy(&output.stdout).trim().to_string());
+    db.put(&key, "screens", &json!(events).to_string())
+        .map_err(|e| e.to_string())
 }

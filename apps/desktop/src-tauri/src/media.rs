@@ -162,7 +162,11 @@ fn prepare(source: &Path, dir: &Path, id: String, zone: &str) -> Result<Session,
 }
 
 #[tauri::command]
-pub async fn import_files(app: tauri::AppHandle, zone: String) -> Result<Vec<String>, String> {
+pub async fn import_files(
+    app: tauri::AppHandle,
+    zone: String,
+    screens: Option<bool>,
+) -> Result<Vec<String>, String> {
     let files = rfd::AsyncFileDialog::new()
         .add_filter(
             "Media / Recorder",
@@ -182,8 +186,14 @@ pub async fn import_files(app: tauri::AppHandle, zone: String) -> Result<Vec<Str
             let dir = data.3.join(&id);
             fs::create_dir_all(&dir).map_err(err)?;
             let result = prepare(file.path(), &dir, id, &zone).and_then(|row| {
+                let events = if screens == Some(true) {
+                    legacy_screens(file.path(), &dir)?
+                } else {
+                    None
+                };
                 let mut db = data.0.lock().map_err(err)?;
-                db.import(&row).map_err(err)?;
+                db.import_with_screens(&row, events.as_deref())
+                    .map_err(err)?;
                 Ok(())
             });
             if let Err(e) = result {
@@ -354,4 +364,147 @@ fn date_formats_use_user_zone() {
         Some(first)
     );
     assert_eq!(from_filename("2026-14-50_10-01-00", "UTC"), None);
+}
+
+fn legacy_image(folder: &Path, dest: &Path, relative: &str) -> Option<PathBuf> {
+    let mut parts = Path::new(relative).components().rev();
+    let std::path::Component::Normal(name) = parts.next()? else {
+        return None;
+    };
+    if let Some(parent) = parts.next() {
+        if !matches!(parent,std::path::Component::Normal(c) if Some(c)==folder.file_name())
+            || parts.next().is_some()
+        {
+            return None;
+        }
+    }
+    let input = folder.join(name);
+    if folder.is_symlink()
+        || input.is_symlink()
+        || !input.is_file()
+        || input.metadata().ok()?.len() > 32 * 1024 * 1024
+    {
+        return None;
+    }
+    let output = dest.join(format!("screen-{}.png", Uuid::new_v4()));
+    match input.extension()?.to_str()?.to_ascii_lowercase().as_str() {
+        "png" => {
+            let bytes = fs::read(&input).ok()?;
+            if !bytes.starts_with(b"\x89PNG\r\n\x1a\n") {
+                return None;
+            }
+            fs::write(&output, bytes).ok()?;
+        }
+        "heic" | "heif" => {
+            #[cfg(target_os = "macos")]
+            let result = Command::new("/usr/bin/sips")
+                .args(["-s", "format", "png"])
+                .arg(input)
+                .arg("--out")
+                .arg(&output)
+                .output();
+            #[cfg(not(target_os = "macos"))]
+            let result = Command::new(
+                std::env::var_os("OPENVOXIS_FFMPEG").unwrap_or_else(|| "ffmpeg".into()),
+            )
+            .args([
+                "-nostdin",
+                "-n",
+                "-protocol_whitelist",
+                "file",
+                "-f",
+                "mov",
+                "-i",
+            ])
+            .arg(input)
+            .args(["-frames:v", "1"])
+            .arg(&output)
+            .output();
+            if !result.is_ok_and(|r| r.status.success()) || !output.is_file() {
+                let _ = fs::remove_file(output);
+                return None;
+            }
+        }
+        _ => return None,
+    }
+    Some(output)
+}
+
+fn legacy_screens(source: &Path, dest: &Path) -> Result<Option<String>, String> {
+    let Some(base) = source
+        .file_name()
+        .and_then(|v| v.to_str())
+        .and_then(|s| s.strip_suffix("_transcript.json"))
+    else {
+        return Ok(None);
+    };
+    let log = source.with_file_name(format!("{base}_screen.jsonl"));
+    if !log.is_file() {
+        return Ok(None);
+    }
+    if log.is_symlink() || log.metadata().map_err(err)?.len() > 32 * 1024 * 1024 {
+        return Err("Invalid screen event file".into());
+    }
+    let folder = source.with_file_name(format!("{base}_screen"));
+    let mut frames = Vec::new();
+    for line in fs::read(log).map_err(err)?.split(|b| *b == b'\n') {
+        let Ok(event) = serde_json::from_slice::<Value>(line) else {
+            continue;
+        };
+        let Some(kind) = event["type"].as_str() else {
+            continue;
+        };
+        let key = if kind == "figure" { "screen_at" } else { "at" };
+        let Some(at) = event[key].as_f64().filter(|t| *t >= 0. && *t < 1e9) else {
+            continue;
+        };
+        let mut image = None;
+        let text = match kind {
+            "screen" => {
+                image = event["image"]
+                    .as_str()
+                    .and_then(|file| legacy_image(&folder, dest, file));
+                event["text"].as_str().unwrap_or("")
+            }
+            "share_start" => event["who"].as_str().unwrap_or(""),
+            "share_end" => "",
+            "figure" => event["description"].as_str().unwrap_or(""),
+            _ => continue,
+        };
+        frames.push(serde_json::json!({"at":at,"type":kind,"text":text,"path":image}));
+    }
+    frames.sort_by(|a, b| {
+        a["at"]
+            .as_f64()
+            .unwrap()
+            .total_cmp(&b["at"].as_f64().unwrap())
+    });
+    Ok(Some(Value::Array(frames).to_string()))
+}
+
+#[test]
+fn legacy_timeline_skips_bad_lines_and_preserves_original_time() {
+    let folder = std::env::temp_dir().join(Uuid::new_v4().to_string());
+    fs::create_dir(&folder).unwrap();
+    let log = folder.join("old_screen.jsonl");
+    fs::write(
+        &log,
+        r#"{"type":"share_start","at":0,"who":"Alice"}
+bad
+{"type":"screen","at":2.5,"text":"Words","image":"../other.png"}
+{"type":"share_end","at":5}
+{"type":"figure","at":9,"screen_at":2.5,"description":"Diagram"}"#,
+    )
+    .unwrap();
+    let raw = legacy_screens(&folder.join("old_transcript.json"), &folder)
+        .unwrap()
+        .unwrap();
+    let events: Vec<Value> = serde_json::from_str(&raw).unwrap();
+    assert_eq!(events.len(), 4);
+    assert_eq!(events[0]["text"], "Alice");
+    assert!(events[1]["path"].is_null());
+    assert_eq!(events[2]["at"], 2.5);
+    assert_eq!(events[3]["type"], "share_end");
+    fs::remove_file(log).unwrap();
+    fs::remove_dir(folder).unwrap();
 }

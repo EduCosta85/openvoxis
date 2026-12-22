@@ -83,10 +83,12 @@ export function Simulator() {
     finally{processing.current=false;setJob("")}
   }
 
+  const [importScreens,setImportScreens]=useState(false);
   async function importFiles(){
     setBusy(true);
     try{
-      const failed=await invoke<string[]>("import_files",{zone});
+      const failed=await invoke<string[]>("import_files",{zone,screens:importScreens});
+      setImportScreens(false);
       setFailures(failed);
       await run("list");
     }catch(e){setFailures([String(e)])}
@@ -195,6 +197,7 @@ export function Simulator() {
       if(merged)void sessions("list").then(setRows);
     }}/>
     <div className="library-head"><h2>{t.history}</h2>
+      <label><input type="checkbox" checked={importScreens} disabled={busy||!!active||!!job} onChange={e=>setImportScreens(e.target.checked)}/>{pt?"Incluir telas e OCR do Recorder":"Include Recorder screenshots and OCR"}</label>
       <button disabled={busy||!!active||!!job} onClick={importFiles}>{pt?"Importar arquivos":"Import files"}</button>
     </div>
     <p role="status">{job}</p>

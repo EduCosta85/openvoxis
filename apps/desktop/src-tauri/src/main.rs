@@ -202,6 +202,7 @@ fn main() {
             live::live_text,
             screen::add_screen,
             screen::available_windows,
+            screen::describe_frame,
             media::retention,
             media::import_files,
             media::remove_content,

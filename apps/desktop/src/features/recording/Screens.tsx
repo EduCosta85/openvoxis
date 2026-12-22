@@ -7,6 +7,16 @@ export function Screens({id,at,pt,jump,live,onFrames}:{onFrames?:(frames:Frame[]
  const [busy,setBusy]=useState(false);
  const [clear,setClear]=useState(false);
  const [error,setError]=useState("");
+ const [vision,setVision]=useState(localStorage.getItem("vision-model")||"");
+ async function describe(expected:string){
+   setBusy(true);setError("");
+   try{
+     localStorage.setItem("vision-model",vision);
+     await invoke("describe_frame",{id,expected,model:vision.trim(),pt});
+     await refresh();
+   }catch(e){setError(String(e))}
+   finally{setBusy(false)}
+ }
  const [choices,setChoices]=useState<[string,string][]>([]);
  const [selected,setSelected]=useState("");
  const [watch,setWatch]=useState(false);
@@ -80,15 +90,25 @@ export function Screens({id,at,pt,jump,live,onFrames}:{onFrames?:(frames:Frame[]
     </button>}
    </fieldset>
    <p role="status">{busy?"…":""}</p>
-   {images.map((frame,i)=><ScreenCard key={i} frame={frame} pt={pt} jump={jump}/>)}
+   {images.some(f=>f.path)&&<label>{label("Modelo visual local do Ollama","Local Ollama vision model")}
+     <input value={vision} onChange={e=>setVision(e.target.value)}/></label>}
+   {images.map((frame,i)=><div key={i}>
+     <ScreenCard frame={frame} pt={pt} jump={jump}/>
+     {frame.path&&<button disabled={busy||watch||!vision.trim()} onClick={()=>describe(frame.path!)}>
+       {label("Descrever esta imagem localmente","Describe this image locally")}</button>}
+   </div>)}
  </details></>
 }
 
 export function ScreenCard({frame,pt,jump}:{frame:Frame;pt:boolean;jump?:(time:number)=>void}){
  return <div>
-     <button disabled={!jump} onClick={()=>jump?.(frame.at)}>{Math.floor(frame.at/60)}:{String(frame.at%60).padStart(2,"0")}</button>
-     {frame.path?<details><summary><img loading="lazy" width="144" alt="" src={convertFileSrc(frame.path)}/></summary>
-       <img loading="lazy" width="100%" alt={pt?"Captura":"Screenshot"} src={convertFileSrc(frame.path)}/></details>:<p>{pt?"Imagem removida":"Image removed"}</p>}
+     <button disabled={!jump} onClick={()=>jump?.(frame.at)}>{Math.floor(frame.at/60)}:{String(Math.floor(frame.at%60)).padStart(2,"0")}</button>
+     {frame.type==="share_start"?<b>{pt?"Início do compartilhamento":"Screen sharing started"}</b>:
+       frame.type==="share_end"?<b>{pt?"Fim do compartilhamento":"Screen sharing ended"}</b>:
+       frame.type==="figure"?<b>{pt?"Descrição de figura":"Figure description"}</b>:
+       frame.path?<details><summary><img loading="lazy" width="144" alt="" src={convertFileSrc(frame.path)}/></summary>
+       <img loading="lazy" width="100%" alt={pt?"Captura":"Screenshot"} src={convertFileSrc(frame.path)}/></details>:<p>{pt?"Imagem indisponível":"Image unavailable"}</p>}
+     {frame.description&&<p><b>{pt?"Descrição gerada":"Generated description"}</b> · {frame.description}</p>}
      {!!frame.error&&<p>{frame.error}</p>}
      {frame.text.length>320?<details><summary>{frame.text.slice(0,160)}…</summary><pre>{frame.text}</pre></details>:<pre>{frame.text}</pre>}
  </div>

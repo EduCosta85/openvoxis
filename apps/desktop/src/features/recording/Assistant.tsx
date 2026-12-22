@@ -56,7 +56,7 @@ export function Assistant({id,pt,transcript,notes,suggest}:{id:string;pt:boolean
    try{
      localStorage.setItem("ollama",model);
      const screens=JSON.parse(await invoke<string>("extra",{id,key:"screens"})||"[]")
-       .map((f:{at:number;text:string})=>[f.at,f.text]);
+       .map((f:{at:number;text:string;description?:string})=>[f.at,f.text,f.description||""]);
      const sources=q&&history?await invoke<[string,string][]>("references",{id,question:q}):[];
      const response=await invoke<Result>("assistant",{request:{model,git:!!q&&git,mcp:!!q&&mcp,sources:[...sources,...docs],question:q,transcript,notes,screens,language:pt?"Portuguese":"English",agenda:data.agenda,glossary:data.glossary}});
      if(active.current!==session)return;

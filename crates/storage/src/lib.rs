@@ -151,6 +151,9 @@ fn edits_and_failed_reprocessing_preserve_content() {
 
 impl Store {
     pub fn import(&mut self, row: &Session) -> Result<()> {
+        self.import_with_screens(row, None)
+    }
+    pub fn import_with_screens(&mut self, row: &Session, screens: Option<&str>) -> Result<()> {
         let tx = self.0.transaction()?;
         tx.execute(
             "INSERT INTO demos(id,started,duration,state) VALUES(?1,?2,?3,'completed')",
@@ -167,6 +170,12 @@ impl Store {
                 row.transcript
             ],
         )?;
+        if let Some(events) = screens {
+            tx.execute(
+                "INSERT INTO extras(id,key,value) VALUES(?1,'screens',?2)",
+                params![row.id, events],
+            )?;
+        }
         if row.transcript.trim().is_empty() {
             tx.execute("INSERT INTO queue(id) VALUES(?1)", [&row.id])?;
         }

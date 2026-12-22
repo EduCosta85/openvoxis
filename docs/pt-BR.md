@@ -25,3 +25,9 @@ Se ativar a coleta automática durante a gravação, a primeira abertura da reun
 Em Diagnóstico local, abra Modelo de transcrição. Escolha uma pasta local confiável com o modelo convertido para faster-whisper ou baixe uma das opções multilíngues. O download acessa o Hugging Face e tenta abrir o modelo antes de salvar a preferência. A pasta escolhida tem prioridade sobre OPENVOXIS_MODEL. Voltar à configuração de ambiente preserva os modelos no disco. Para transcrever na CPU, instale uv e clique em Instalar e usar ambiente CPU. Essa etapa usa a rede. Para ativar a identificação de vozes, use Python externo com OPENVOXIS_PYTHON e os modelos opcionais.
 
 Quando a identificação de voz estiver habilitada, transcrições novas podem incluir amostras no Banco de vozes. Use Ouvir para comparar os dois perfis antes de confirmar uma mesclagem. A reprodução usa até seis segundos da trilha original e pode incluir outras pessoas. A exclusão da trilha remove o acesso ao trecho. Os perfis de voz são armazenados separadamente.
+
+## Telas de reuniões anteriores
+
+Ao importar um arquivo terminado em _transcript.json, marque Incluir telas e OCR do Recorder para ler o arquivo _screen.jsonl e a pasta _screen ao lado dele. A linha do tempo mostra os eventos de compartilhamento, o apresentador quando informado e as descrições no instante da imagem. No Windows a conversão de HEIC depende do FFmpeg disponível. O texto é mantido mesmo sem a imagem.
+
+Em Telas, informe um modelo visual instalado no Ollama local e clique em Descrever esta imagem localmente. A descrição é gerada sob demanda, pode conter erros e é preservada com o OCR mesmo depois de apagar as imagens. A análise de uma imagem nunca é necessária para continuar gravando o áudio.
