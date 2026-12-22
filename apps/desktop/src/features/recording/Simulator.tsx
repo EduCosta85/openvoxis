@@ -1,3 +1,4 @@
+import {Metadata} from "./Metadata";
 import {SpeechSettings} from "./SpeechSettings";
 import {ModelSettings} from "./ModelSettings";
 import {Metrics,StageTimes} from "./Metrics";
@@ -424,6 +425,7 @@ function Tracks({row,pt,update,locked,remove,reviewing}:{reviewing:boolean;locke
         src={convertFileSrc(path)}/>
     </label>)}
     {!!paths.length&&!pending&&!locked&&<Retention key={row.transcript.length} id={id} pt={pt} onDeleted={()=>{pause();players.current=[];setPaths([])}}/>}
+    {opened&&row.transcript&&<Metadata id={id} pt={pt} transcript={row.transcript} apply={value=>setDraft(prev=>({...prev,title:value.title,tags:value.tags.join(", ")||prev.tags}))}/>}
     {opened&&row.transcript&&!pending&&!locked&&<StageTimes id={id} pt={pt}/>}
     {opened&&<Screens onFrames={setFrames} id={id} pt={pt} at={at} jump={paths.length?t=>void play(t):undefined}/>}
     {opened&&!reviewing&&<Assistant jump={paths.length?t=>void play(t):undefined} key={id} id={id} pt={pt} transcript={row.transcript} notes={draft.notes}

@@ -103,7 +103,9 @@ def respond(data, generate=run):
 
 if __name__ == "__main__":
     data = json.load(sys.stdin.buffer)
-    if data.get("listModels"):
+    if data.get("metadata") and not (data.get("listModels") and data.get("provider")=="ollama"):
+        print(json.dumps(metadata(data, run)))
+    elif data.get("listModels"):
         client = http.client.HTTPConnection("127.0.0.1", int(os.getenv("OPENVOXIS_OLLAMA_PORT", "11434")), timeout=4)
         client.request("GET", "/api/tags")
         print(json.dumps([m["name"] for m in json.loads(client.getresponse().read())["models"]

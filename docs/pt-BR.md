@@ -56,3 +56,7 @@ O aplicativo salva a janela selecionada inteira, inclusive conversas visíveis n
 ## Redução acústica de eco no Mac
 
 Com o microfone padrão selecionado, ative a redução de eco antes da gravação. Ela usa o processamento de voz do macOS e pode reduzir o volume de outros aplicativos. Não permite escolher outro microfone durante a sessão. Se o processamento de voz falhar, confira o medidor. A trilha de sistema continua quando disponível. O filtro de frases duplicadas é independente dessa opção.
+
+## Título e tags
+
+Abra uma reunião transcrita e escolha Sugerir título e tags. Configure um modelo separado do chat, no Ollama ou num servidor local compatível com as rotas /v1/models e /v1/chat/completions. Para autenticação opcional, defina OPENVOXIS_METADATA_PORT e OPENVOXIS_METADATA_KEY no ambiente antes de iniciar. A chave só segue na solicitação à porta correspondente em 127.0.0.1. A listagem de modelos não envia a transcrição. Ao gerar, são enviados trechos do início, meio e fim. Confie no serviço antes de usá-lo. Aplique a sugestão ao rascunho, revise e clique em Salvar.

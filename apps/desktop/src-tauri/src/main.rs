@@ -482,6 +482,8 @@ async fn assistant(
                 concat!(
                     include_str!("../../../../connectors/search.py"),
                     "\n",
+                    include_str!("../../../../workers/assistant/metadata.py"),
+                    "\n",
                     include_str!("../../../../workers/assistant/local.py")
                 ),
             ])
