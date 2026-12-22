@@ -1,6 +1,6 @@
 # Capture verification
 
-CPAL supplies Core Audio process taps on macOS and WASAPI loopback on Windows. The macOS output must be output-only. Each selected source opens a separate bounded queue and writer. Files share a monotonic time origin. The current resampler repeats or drops samples and inserts silence for gaps over 100 ms. It applies bounded drift correction as described below.
+CPAL supplies Core Audio process taps on macOS and WASAPI loopback on Windows. On macOS 14.2 and later a duplex default output uses a native mono system mix across applications and outputs, including when voice processing creates a duplex route. It does not open a second microphone. Voice processing selects the minimum available attenuation of other sounds. Transient buffer overruns raise a meter warning without reopening a healthy stream. Device failures still trigger reconnection. Each selected source opens a separate bounded queue and writer. Files share a monotonic time origin. The current resampler repeats or drops samples and inserts silence for gaps over 100 ms. It applies bounded drift correction as described below.
 
 Use synthetic speech or consented test audio only. For each installed OS build record OS, device, sample rate, permissions and observed offset.
 

@@ -36,6 +36,7 @@ struct Track {
     problem: Option<String>,
     writer: JoinHandle<Result<()>>,
     peak: Arc<AtomicU32>,
+    glitch: Arc<AtomicBool>,
     errors: std::sync::mpsc::Receiver<String>,
 }
 pub struct Capture(Vec<Track>, Instant, Option<String>);
@@ -99,6 +100,7 @@ impl Capture {
             t.sender.clone(),
             t.muted.clone(),
             t.peak.clone(),
+            t.glitch.clone(),
             Some(gate.clone()),
             false,
         )?;
@@ -138,6 +140,7 @@ impl Capture {
                     t.sender.clone(),
                     t.muted.clone(),
                     t.peak.clone(),
+                    t.glitch.clone(),
                     None,
                     t.acoustic,
                 ) {
@@ -155,7 +158,11 @@ impl Capture {
             stats.push((
                 t.peak.swap(0, Ordering::Relaxed),
                 t.muted.load(Ordering::Relaxed),
-                t.problem.clone(),
+                t.problem.clone().or_else(|| {
+                    t.glitch
+                        .swap(false, Ordering::Relaxed)
+                        .then(|| "Audio buffer overrun or underrun".into())
+                }),
                 t.output,
             ));
         }
@@ -223,6 +230,7 @@ fn track(
     let (sender, rx) = sync_channel::<Block>(128);
     let muted = Arc::new(AtomicBool::new(false));
     let peak = Arc::new(AtomicU32::new(0));
+    let glitch = Arc::new(AtomicBool::new(false));
     let (stream, errors, problem) = match connect(
         output,
         start,
@@ -230,6 +238,7 @@ fn track(
         sender.clone(),
         muted.clone(),
         peak.clone(),
+        glitch.clone(),
         None,
         acoustic,
     ) {
@@ -257,6 +266,7 @@ fn track(
         problem,
         writer,
         peak,
+        glitch,
         errors,
     })
 }
@@ -267,12 +277,13 @@ fn connect(
     tx: std::sync::mpsc::SyncSender<Block>,
     muted: Arc<AtomicBool>,
     peak: Arc<AtomicU32>,
+    glitch: Arc<AtomicBool>,
     gate: Option<Arc<AtomicBool>>,
     acoustic: bool,
 ) -> Result<(Box<dyn Send>, std::sync::mpsc::Receiver<String>)> {
     if acoustic {
         #[cfg(target_os = "macos")]
-        return voice::open(start, tx, muted, peak);
+        return voice::open(false, start, tx, muted, peak, glitch);
         #[cfg(not(target_os = "macos"))]
         return Err("Voice processing unavailable".into());
     }
@@ -293,7 +304,7 @@ fn connect(
     // On macOS CPAL only creates a process tap for output-only devices.
     #[cfg(target_os = "macos")]
     if output && device.supports_input() {
-        return Err("Select an output-only device for loopback".into());
+        return voice::open(true, start, tx, muted, peak, glitch);
     }
     let config = if output {
         device.default_output_config()
@@ -312,7 +323,7 @@ fn connect(
     }
 
     let (report, errors) = sync_channel(1);
-    let overflow = report.clone();
+    let overflow = glitch.clone();
 
     let meter = peak.clone();
     let stream = device
@@ -358,17 +369,39 @@ fn connect(
                     Ordering::Relaxed,
                 );
                 if tx.try_send((at, rate, mono)).is_err() {
-                    let _ = overflow.try_send("Audio queue overflow".into());
+                    overflow.store(true, Ordering::Relaxed);
                 }
             },
-            move |e| {
-                let _ = report.try_send(err(e));
-            },
+            move |e| report_error(e, &glitch, &report),
             None,
         )
         .map_err(err)?;
     stream.play().map_err(err)?;
     Ok((Box::new(stream), errors))
+}
+
+fn report_error(e: cpal::Error, glitch: &AtomicBool, report: &std::sync::mpsc::SyncSender<String>) {
+    // Reopening a running device on a transient xrun adds seconds of silence.
+    // Keep the bounded channel available for a subsequent device failure.
+    if e.kind() == cpal::ErrorKind::Xrun {
+        glitch.store(true, Ordering::Relaxed);
+    } else {
+        let _ = report.try_send(err(e));
+    }
+}
+
+#[test]
+fn transient_overruns_do_not_mask_a_disconnect() {
+    let glitch = AtomicBool::new(false);
+    let (report, errors) = sync_channel(1);
+    for _ in 0..3 {
+        report_error(cpal::ErrorKind::Xrun.into(), &glitch, &report);
+    }
+    assert!(glitch.swap(false, Ordering::Relaxed));
+    assert!(errors.try_recv().is_err());
+    report_error(cpal::ErrorKind::DeviceNotAvailable.into(), &glitch, &report);
+    assert!(errors.try_recv().is_ok());
+    assert!(!glitch.load(Ordering::Relaxed));
 }
 
 fn write<W: std::io::Write + std::io::Seek>(

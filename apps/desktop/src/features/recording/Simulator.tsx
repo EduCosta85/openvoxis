@@ -270,6 +270,7 @@ export function Simulator() {
       <fieldset disabled={busy || !!active}>
         <label><input type="checkbox" checked={mic} onChange={e=>setMic(e.target.checked)}/>{pt?"Microfone":"Microphone"}</label>
         <label><input type="checkbox" checked={system} onChange={e=>setSystem(e.target.checked)}/>{pt?"Áudio do sistema":"System audio"}</label>
+        {system&&<small>{pt?"A gravação pode incluir sons de outros aplicativos e saídas de áudio.":"Recording can include sounds from other apps and audio outputs."}</small>}
         {real&&!active&&<details>
           <summary>{pt?"Preparar reunião":"Prepare meeting"}</summary>
           <label>{pt?"Pauta, um assunto por linha":"Agenda, one topic per line"}<textarea maxLength={12000} value={plan.agenda} onChange={e=>setPlan({...plan,agenda:e.target.value})}/></label>

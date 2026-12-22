@@ -5,7 +5,7 @@ fn main() {
             .file("../../native/macos/voice.m")
             .flag("-fobjc-arc")
             .compile("ov_voice");
-        for framework in ["AVFoundation", "AVFAudio", "Foundation"] {
+        for framework in ["AVFoundation", "AVFAudio", "CoreAudio", "Foundation"] {
             println!("cargo:rustc-link-lib=framework={framework}");
         }
     }
