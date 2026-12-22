@@ -88,3 +88,14 @@ for line in sys.stdin:
         from connectors.search import attach_sources
         attach_sources(dict(categories=["events"],transcript="meeting"))
         popen.assert_not_called()
+
+    @patch("connectors.search.stdio_search")
+    def test_explicit_context_lookup_is_scoped(self, search):
+        from connectors.search import lookup_context
+        search.return_value = ([("result","selected")], {}, [])
+        result = lookup_context(dict(question="launch",lookup="cards",categories=["events"],
+                                     transcript="private",sources=[("ignored","untrusted")]))
+        search.assert_called_once_with("launch",["cards"])
+        self.assertEqual(result["sources"],[("result","selected")])
+        with self.assertRaises(ValueError):
+            lookup_context(dict(question="",lookup="cards"))

@@ -19,3 +19,9 @@ Configure OPENVOXIS_MCP_STDIO as a JSON array containing an absolute path to a t
 Select categories per question. The server must speak newline-delimited MCP JSON-RPC over standard input and output. Supported read-only names are search_cards or cards_search, search_documents, search_docs or documents_search, and search_events or events_search. Each tool must advertise readOnlyHint and accept a query string with no additional required arguments. Up to one lookup is made per selected category. Only the first 500 characters of the question are sent to these tools. Unavailable categories are reported individually.
 
 External excerpts from all enabled sources are ranked locally by matching question terms. At most eight distinct excerpts go to the model alongside the meeting. A result is displayed only when supported by a literal quote from the corresponding excerpt. The quote check does not establish that the model's interpretation is correct.
+
+## Preparing meeting context
+
+Choose an agenda line or enter a topic in Prepare context from the agenda. Selecting a line fills the editable field only. Look up once queries one selected source with at most 500 characters. The lookup request omits speech, notes, screenshots and other agenda lines. No text model is required to preview the results.
+
+Adding an excerpt makes it available to chat in the current meeting. Enable document context separately for local collection. Adding more results turns that setting off so you can review the selection. The automatic collector never initiates a connector lookup. The local model can incorporate terminology from selected excerpts in saved suggestions. Check both the generated text and its cited speech.

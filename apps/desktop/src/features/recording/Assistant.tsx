@@ -26,6 +26,9 @@ export function Assistant({id,pt,transcript,notes,suggest,finish,jump}:{jump?:(a
  }
  const [history,setHistory]=useState(false);
  const [models,setModels]=useState<string[]>([]);
+ const [topic,setTopic]=useState("");
+ const [source,setSource]=useState("git");
+ const [hits,setHits]=useState<[string,string][]>([]);
  const [context,setContext]=useState(false);
  const [docs,setDocs]=useState<[string,string][]>([]);
  const [auto,setAuto]=useState(false);
@@ -39,7 +42,7 @@ export function Assistant({id,pt,transcript,notes,suggest,finish,jump}:{jump?:(a
  useEffect(()=>{
    const session=++active.current;
    attempted.current=false;batch.current=undefined;
-   setLoaded(false);setData(initial);setDocs([]);setMcp(false);setCategories([]);setGit(false);setHistory(false);
+   setLoaded(false);setData(initial);setDocs([]);setContext(false);setHits([]);setSource("git");setTopic("");setMcp(false);setCategories([]);setGit(false);setHistory(false);
    setStatus("");setQuestion("");setProposal(undefined);setAuto(false);setBusy(false);
    invoke<string>("extra",{id,key:"assistant"}).then(s=>{
      if(session!==active.current)return;
@@ -59,6 +62,23 @@ export function Assistant({id,pt,transcript,notes,suggest,finish,jump}:{jump?:(a
    setData(next);
    try{await invoke("extra",{id,key:"assistant",value:JSON.stringify(next)})}
    catch(e){if(finish)throw e;setError(String(e))}
+ }
+ async function lookup(){
+   if(job.current||!topic.trim())return;
+   const session=active.current;
+   const key=crypto.randomUUID();
+   job.current=key;
+   setBusy(true);setError("");setStatus("");setHits([]);
+   try{
+     const result=await invoke<{sources:[string,string][];failed:string[]}>("assistant",{request:{
+       job:key,lookup:source,git:source==="git",question:topic.trim().slice(0,500)
+     }});
+     if(job.current!==key)return;
+     setHits(result.sources);
+     if(result.failed.length)setError(result.failed.join(", ")+label(" indisponível"," unavailable"));
+     else if(!result.sources.length)setError(label("Nenhum trecho encontrado","No matching excerpts"));
+   }catch(e){if(job.current===key)setError(String(e))}
+   finally{if(job.current===key)job.current="";if(session===active.current&&!job.current)setBusy(false)}
  }
  async function ask(q:string){
    if(job.current)return;
@@ -152,6 +172,20 @@ export function Assistant({id,pt,transcript,notes,suggest,finish,jump}:{jump?:(a
     <datalist id={"models-"+id}>{models.map(m=><option key={m} value={m}/>)}</datalist>
     <label>{label("Modelo","Model")}<input list={"models-"+id} value={model} disabled={auto} onChange={e=>setModel(e.target.value)}/></label>
     <label>{label("Pauta","Agenda")}<textarea value={data.agenda} onChange={e=>setData({...data,agenda:e.target.value})} onBlur={()=>save(data)}/></label>
+    <details>
+      <summary>{label("Preparar contexto pela pauta","Prepare context from the agenda")}</summary>
+      <p>{label("Somente o texto abaixo vai para a fonte escolhida. Revise os trechos antes de adicioná-los ao contexto local.","Only the text below goes to the selected source. Review excerpts before adding them to local context.")}</p>
+      {data.agenda.split("\n").map(line=>line.trim()).filter(Boolean).slice(0,20).map((line,i)=>
+        <button key={i} type="button" onClick={()=>{setTopic(line.slice(0,500));setHits([])}}>{line.slice(0,80)}</button>)}
+      <label>{label("Consulta","Lookup text")}<input maxLength={500} value={topic} onChange={e=>{setTopic(e.target.value);setHits([])}}/></label>
+      <label>{label("Fonte","Source")}<select value={source} onChange={e=>{setSource(e.target.value);setHits([])}}>
+        <option value="git">Git</option><option value="mcp">MCP HTTP</option>
+        {["cards","documents","events"].map(k=><option key={k} value={k}>MCP stdio · {k}</option>)}
+      </select></label>
+      <button type="button" disabled={!topic.trim()} onClick={lookup}>{label("Consultar uma vez","Look up once")}</button>
+      {hits.map(([name,body],i)=><details key={i}><summary>{name}</summary><p>{body}</p>
+        <button type="button" disabled={docs.some(d=>d[1]===body)||docs.length>=64} onClick={()=>{setDocs([...docs,[name,body]]);setContext(false)}}>{label("Adicionar ao chat e disponibilizar para coleta","Add to chat and make available for collection")}</button></details>)}
+    </details>
     <label>{label("Glossário","Glossary")}<input value={data.glossary} onChange={e=>setData({...data,glossary:e.target.value})} onBlur={()=>save(data)}/></label>
     {!suggest&&<label><input type="checkbox" checked={auto} disabled={!model} onChange={e=>{
       const enabled=e.target.checked;

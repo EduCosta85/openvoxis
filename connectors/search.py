@@ -244,3 +244,22 @@ def stdio_search(question, categories):
             proc.wait()
         reader.join(timeout=1)
         proc.stdout.close()
+
+
+def lookup_context(request):
+    """One explicit topic lookup. Ignore transcript, agenda and renderer-provided results."""
+    query = request.get("question", "").strip()[:500]
+    if not query:
+        raise ValueError("Enter a lookup topic")
+    source = request.get("lookup")
+    if source not in ("git", "mcp", "cards", "documents", "events"):
+        raise ValueError("Unknown context source")
+    data = {"question": query, "mcp": source == "mcp"}
+    if source == "git":
+        if not request.get("root"):
+            raise ValueError("Select a repository")
+        data["root"] = request["root"]
+    elif source != "mcp":
+        data["categories"] = [source]
+    status = attach_sources(data)
+    return {"sources": [(name[:200], body[:2400]) for name, body in data["sources"][:8]], **status}

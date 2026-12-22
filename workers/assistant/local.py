@@ -174,7 +174,9 @@ def respond(data, generate=run):
 
 if __name__ == "__main__":
     data = json.load(sys.stdin.buffer)
-    if data.get("metadata") and not (data.get("listModels") and data.get("provider")=="ollama"):
+    if data.get("lookup"):
+        print(json.dumps(lookup_context(data)))
+    elif data.get("metadata") and not (data.get("listModels") and data.get("provider")=="ollama"):
         print(json.dumps(metadata(data, run)))
     elif data.get("listModels"):
         client = http.client.HTTPConnection("127.0.0.1", int(os.getenv("OPENVOXIS_OLLAMA_PORT", "11434")), timeout=4)
