@@ -36,3 +36,13 @@ class Transcription(unittest.TestCase):
         model.model.is_multilingual = False
         with self.assertRaises(ValueError):
             language_for(model, None, "pt")
+
+    def test_live_echo_can_be_revised_without_losing_microphone(self):
+        from workers.transcription.live import preview
+        text = "please send the final proposal"
+        turns = {"a": [(4, "mic", text)], "b": [(4.2, "system", text)]}
+        self.assertEqual(preview(turns), [(4.2, "system", text)])
+        turns["b"] = [(4.2, "system", "please keep the final proposal")]
+        self.assertEqual(len(preview(turns)), 2)
+        turns["b"] = []
+        self.assertEqual(preview(turns), turns["a"])

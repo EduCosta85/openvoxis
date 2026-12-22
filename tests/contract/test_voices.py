@@ -9,3 +9,12 @@ class Votes(unittest.TestCase):
         self.assertIsNone(choose([[0.91, 0.91], [0.9, 0.9]]))
         self.assertIsNone(choose([[0.9, 0.3]]))
         self.assertIsNone(choose([]))
+
+    def test_example_uses_bounded_offsets_without_copying_audio(self):
+        from workers.speakers.identify import example
+        samples = {}
+        example(samples, "abc", "mic", 3, 0.7)
+        self.assertEqual(samples, {})
+        example(samples, "abc", "system", 4.5, 8)
+        example(samples, "abc", "mic", 10, 2)
+        self.assertEqual(samples, {"abc": ("system", 4500, 6000)})

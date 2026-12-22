@@ -19,3 +19,9 @@ Em Telas, clique em Listar janelas visíveis, escolha uma janela e inicie as cap
 No assistente, marque Git para escolher a raiz de um repositório confiável. A busca lê a versão dos arquivos no índice. Os filtros podem deixar passar segredos. Para MCP, configure OPENVOXIS_MCP_PORT antes de iniciar o aplicativo e marque a opção de envio da pergunta. O servidor local recebe até 500 caracteres da pergunta e pode registrar ou encaminhar o conteúdo. Consulte os [detalhes de configuração](connectors.md). Citações e nomes de arquivos podem aparecer no histórico e no relatório exportado.
 
 Se ativar a coleta automática durante a gravação, a primeira abertura da reunião com a transcrição final dispara uma revisão usando o modelo escolhido. O assistente mantém as edições e descarta duplicatas pela categoria e pela citação normalizada. Se a revisão falhar, você pode tentar de novo pelo botão de coleta ou desativar a revisão pendente. Confira as citações sinalizadas antes de compartilhar o relatório.
+
+## Configuração de modelos e vozes
+
+Em Diagnóstico local, abra Modelo de transcrição. Escolha uma pasta local confiável com o modelo convertido para faster-whisper ou baixe uma das opções multilíngues. O download acessa o Hugging Face e tenta abrir o modelo antes de salvar a preferência. A pasta escolhida tem prioridade sobre OPENVOXIS_MODEL. Voltar à configuração de ambiente preserva os modelos no disco. A versão de desenvolvimento ainda requer OPENVOXIS_PYTHON com as dependências instaladas.
+
+Quando a identificação de voz estiver habilitada, transcrições novas podem incluir amostras no Banco de vozes. Use Ouvir para comparar os dois perfis antes de confirmar uma mesclagem. A reprodução usa até seis segundos da trilha original e pode incluir outras pessoas. A exclusão da trilha remove o acesso ao trecho. Os perfis de voz são armazenados separadamente.

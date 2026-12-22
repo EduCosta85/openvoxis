@@ -34,14 +34,18 @@ impl Live {
         }
     }
     fn spawn(&mut self, dir: &std::path::Path, language: &str) -> Result<(), String> {
-        let (python, model) = runtime()?;
+        let (python, model) = runtime(dir.parent().ok_or("Missing meetings directory")?)?;
         let mut child = Command::new(python)
             .env("HF_HUB_OFFLINE", "1")
             .env("OPENVOXIS_LANGUAGE", language)
             .args([
                 "-I",
                 "-c",
-                include_str!("../../../../workers/transcription/live.py"),
+                concat!(
+                    include_str!("../../../../workers/transcription/echo.py"),
+                    "\n",
+                    include_str!("../../../../workers/transcription/live.py")
+                ),
             ])
             .arg(model)
             .args(

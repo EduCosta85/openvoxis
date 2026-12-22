@@ -38,20 +38,15 @@ def language_for(model, path, fixed):
     return scores.most_common(1)[0][0] if scores else None
 
 
+if "unique_turns" not in globals():
+    if __package__:
+        from .echo import unique_turns
+    else:
+        from echo import unique_turns
+
+
 def merge(turns):
-    # Remove only long, simultaneous, word-for-word copies on the microphone.
-    import re
-    from collections import defaultdict
-    system = defaultdict(list)
-    def words(text):
-        return tuple(re.findall(r"\w+", text.casefold()))
-    for at, source, _, text in turns:
-        if source == "system":
-            system[words(text)].append(at)
-    for at, source, name, text in sorted(turns):
-        key = words(text)
-        if source == "mic" and len(key) >= 5 and any(abs(t-at) <= 0.75 for t in system[key]):
-            continue
+    for at, _, name, text in unique_turns(turns):
         yield f"[{int(at)//60:02d}:{int(at)%60:02d}] {name}: {text}"
 
 
@@ -89,5 +84,6 @@ if __name__ == "__main__":
     heard = set()
     text = transcript(engine, [Path(p) for p in sys.argv[2:]], voices, heard, detect=True)
     if os.getenv("OPENVOXIS_STRUCTURED"):
-        text = json.dumps({"text": text, "complete": len(heard) == len(sys.argv[2:]), "profiles": voices.new if voices else {}})
+        text = json.dumps({"text": text, "complete": len(heard) == len(sys.argv[2:]), "profiles": voices.new if voices else {},
+                           "examples": voices.examples if voices else {}})
     sys.stdout.buffer.write(text.encode("utf-8"))

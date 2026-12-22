@@ -2,6 +2,7 @@
 mod live;
 mod media;
 mod meeting;
+mod models;
 mod screen;
 use meeting_core::{Clock, Session};
 use platform::capture::Capture;
@@ -189,11 +190,13 @@ fn main() {
             levels,
             mute,
             diagnostics,
+            models::configure_model,
             resources,
             tracks,
             edit,
             transcribe,
             voice_bank,
+            voice_example,
             assistant,
             inputs,
             live::live_text,
@@ -252,7 +255,7 @@ async fn transcribe(app: State<'_, App>, id: String) -> Result<String, String> {
         }
         db.put(&id, "all_tracks", "no").map_err(|e| e.to_string())?;
     }
-    let (python, model) = runtime()?;
+    let (python, model) = runtime(&app.3)?;
     let language = app
         .0
         .lock()
@@ -295,6 +298,8 @@ async fn transcribe(app: State<'_, App>, id: String) -> Result<String, String> {
                 concat!(
                     include_str!("../../../../workers/speakers/identify.py"),
                     "\n",
+                    include_str!("../../../../workers/transcription/echo.py"),
+                    "\n",
                     include_str!("../../../../workers/transcription/transcribe.py")
                 ),
             ])
@@ -336,7 +341,12 @@ async fn transcribe(app: State<'_, App>, id: String) -> Result<String, String> {
     app.0
         .lock()
         .map_err(|_| "Storage unavailable")?
-        .publish_voices(&id, &text, pairs)
+        .publish_voices(
+            &id,
+            &text,
+            pairs,
+            serde_json::from_value(result["examples"].clone()).map_err(|e| e.to_string())?,
+        )
         .map_err(|e| e.to_string())?;
     let db = app.0.lock().map_err(|_| "Storage unavailable")?;
     if result["complete"] == true {
@@ -383,16 +393,11 @@ fn extra(
     db.get(&id, &key).map_err(|e| e.to_string())
 }
 
-fn runtime() -> Result<(PathBuf, PathBuf), String> {
-    let python = std::env::var_os("OPENVOXIS_PYTHON")
-        .map(PathBuf::from)
-        .filter(|p| p.is_absolute() && p.is_file())
-        .ok_or("Set OPENVOXIS_PYTHON to an absolute Python executable with faster-whisper")?;
-    let model = std::env::var_os("OPENVOXIS_MODEL")
-        .map(PathBuf::from)
-        .filter(|p| p.is_absolute() && p.join("model.bin").is_file())
-        .ok_or("Set OPENVOXIS_MODEL to a local faster-whisper model directory")?;
-    Ok((python, model))
+fn runtime(meetings: &std::path::Path) -> Result<(PathBuf, PathBuf), String> {
+    Ok((
+        models::python()?,
+        models::selected(meetings.parent().ok_or("Missing application directory")?)?,
+    ))
 }
 
 #[tauri::command]
@@ -461,6 +466,28 @@ fn inputs() -> Result<Vec<(String, String)>, String> {
 }
 
 #[tauri::command]
+fn voice_example(app: State<App>, id: String) -> Result<Option<(String, u64, u64)>, String> {
+    let choices = app
+        .0
+        .lock()
+        .map_err(|_| "Storage unavailable")?
+        .examples(&id)
+        .map_err(|e| e.to_string())?;
+    for (session, source, start, length) in choices {
+        if uuid::Uuid::parse_str(&session).is_err() || !matches!(source.as_str(), "mic" | "system")
+        {
+            continue;
+        }
+        let dir = app.3.join(session);
+        let path = dir.join(format!("{source}.wav"));
+        if !dir.is_symlink() && !path.is_symlink() && path.is_file() {
+            return Ok(Some((path.to_string_lossy().into_owned(), start, length)));
+        }
+    }
+    Ok(None)
+}
+
+#[tauri::command]
 fn voice_bank(
     app: State<App>,
     id: Option<String>,
@@ -521,7 +548,7 @@ fn diagnostics(app: State<App>) -> serde_json::Value {
                 .is_file()
             })
         });
-    serde_json::json!({"platform":std::env::consts::OS,"queue":pending,"worker":runtime().err(),"ffmpeg":ffmpeg,"voices":voices})
+    serde_json::json!({"platform":std::env::consts::OS,"queue":pending,"worker":runtime(&app.3).err(),"model":app.3.parent().and_then(|p|models::selected(p).ok()),"ffmpeg":ffmpeg,"voices":voices})
 }
 
 #[tauri::command]

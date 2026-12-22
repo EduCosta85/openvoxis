@@ -20,6 +20,13 @@ def choose(scores, minimum=0.55, margin=0.08):
     return votes[0] if len(set(votes)) == 1 else None
 
 
+def example(samples, key, source, start, duration):
+    # Keep only timing and channel. Deleting the WAV also removes the preview.
+    length = min(6000, int(duration * 1000))
+    if length >= 1000 and (key not in samples or samples[key][2] < length):
+        samples[key] = (source, max(0, int(start * 1000)), length)
+
+
 class Voices:
     def __init__(self, root, profiles):
         from speechbrain.inference.speaker import EncoderClassifier
@@ -28,6 +35,7 @@ class Voices:
         self.models = []
         self.bank = {key: [np.array(v) for v in pair] for key, pair in profiles.items()}
         self.new = {}
+        self.examples = {}
         for name in ("ecapa", "resnet"):
             directory = Path(root) / ("speechbrain-" + name)
             if not all((directory / f).is_file() for f in ["hyperparams.yaml", "embedding_model.ckpt"]):
@@ -60,8 +68,11 @@ class Voices:
         scores = [[float(a @ b) for a, b in zip(pair, previous)] for previous in self.bank.values()]
         index = choose(scores)
         if index is not None:
-            return list(self.bank)[index]
+            key = list(self.bank)[index]
+            example(self.examples, key, path.stem, start, len(audio) / 48000)
+            return key
         key = "voice-" + uuid.uuid4().hex
+        example(self.examples, key, path.stem, start, len(audio) / 48000)
         self.bank[key] = pair
         self.new[key] = [x.tolist() for x in pair]
         return key

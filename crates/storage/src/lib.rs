@@ -13,6 +13,11 @@ impl Store {
  state TEXT NOT NULL CHECK(state IN ('running','completed','interrupted')));
  CREATE UNIQUE INDEX IF NOT EXISTS active ON demos(state) WHERE state='running';
  CREATE TABLE IF NOT EXISTS voices(id TEXT PRIMARY KEY,label TEXT NOT NULL,pair TEXT NOT NULL);
+ CREATE TABLE IF NOT EXISTS examples(
+ session TEXT REFERENCES demos(id) ON DELETE CASCADE,
+ voice TEXT REFERENCES voices(id) ON DELETE CASCADE,
+ channel TEXT CHECK(channel IN ('mic','system')), start INTEGER CHECK(start>=0),
+ length INTEGER CHECK(length BETWEEN 1000 AND 6000), PRIMARY KEY(session,voice));
  CREATE TABLE IF NOT EXISTS extras(
  id TEXT REFERENCES demos(id) ON DELETE CASCADE,key TEXT,value TEXT,PRIMARY KEY(id,key));
  CREATE TABLE IF NOT EXISTS queue(
@@ -254,11 +259,17 @@ impl Store {
         let rows = q.query_map([], |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?)))?;
         rows.collect()
     }
+    pub fn examples(&self, key: &str) -> Result<Vec<(String, String, u64, u64)>> {
+        let mut query=self.0.prepare("SELECT session,channel,start,length FROM examples WHERE voice=?1 ORDER BY length DESC,rowid DESC")?;
+        let rows = query.query_map([key], |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?, r.get(3)?)))?;
+        rows.collect()
+    }
     pub fn publish_voices(
         &mut self,
         id: &str,
         text: &str,
         pairs: Vec<(String, String)>,
+        examples: std::collections::HashMap<String, (String, u64, u64)>,
     ) -> Result<()> {
         if text.trim().is_empty() {
             return Err(rusqlite::Error::InvalidQuery);
@@ -272,6 +283,13 @@ impl Store {
             tx.execute(
                 "INSERT INTO voices(id,label,pair) VALUES(?1,?2,?3)",
                 params![key, label, pair],
+            )?;
+        }
+        tx.execute("DELETE FROM examples WHERE session=?1", [id])?;
+        for (voice, (source, start, length)) in examples {
+            tx.execute(
+                "INSERT INTO examples(session,voice,channel,start,length) VALUES(?1,?2,?3,?4,?5)",
+                params![id, voice, source, start, length],
             )?;
         }
         tx.execute("INSERT INTO details(id,transcript) VALUES(?1,?2) ON CONFLICT(id) DO UPDATE SET transcript=excluded.transcript",params![id,text])?;
@@ -291,6 +309,7 @@ impl Store {
     }
     pub fn merge_voice(&mut self, source: &str, target: &str) -> Result<()> {
         let tx = self.0.transaction()?;
+        tx.execute("UPDATE OR IGNORE examples SET voice=?2 WHERE voice=?1 AND EXISTS(SELECT 1 FROM voices WHERE id=?2)",params![source,target])?;
         if source == target
             || tx.execute(
                 "DELETE FROM voices WHERE id=?1 AND EXISTS(SELECT 1 FROM voices WHERE id=?2)",
@@ -318,13 +337,23 @@ fn merging_updates_previous_sessions_and_failed_publish_rolls_back() {
         ("voice-123456".into(), "[]".into()),
     ];
     assert!(db
-        .publish_voices("missing", "draft", profiles.clone())
+        .publish_voices("missing", "draft", profiles.clone(), Default::default())
         .is_err());
     assert!(db.voices().unwrap().is_empty());
-    db.publish_voices(id, "[00:00] voice-abcdef: demo", profiles)
-        .unwrap();
+    db.publish_voices(
+        id,
+        "[00:00] voice-abcdef: demo",
+        profiles,
+        [("voice-abcdef".into(), ("mic".into(), 1200, 3000))].into(),
+    )
+    .unwrap();
     db.enqueue(id).unwrap();
     db.merge_voice("voice-abcdef", "voice-123456").unwrap();
+    assert_eq!(
+        db.examples("voice-123456").unwrap(),
+        vec![(id.clone(), "mic".into(), 1200, 3000)]
+    );
+    assert!(db.examples("voice-abcdef").unwrap().is_empty());
     assert_eq!(db.pending().unwrap(), vec![id.clone()]);
     assert_eq!(
         db.list(2).unwrap()[0].transcript,

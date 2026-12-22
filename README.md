@@ -32,6 +32,10 @@ The Tauri window provides the Rust session commands. Opening the Vite URL alone 
 
 Install a Python 3.13 environment with `uv sync --locked --all-packages --extra cpu`. Add `--extra voices` for speaker matching. Launch the desktop app from the configured environment.
 
+Local diagnostics → Transcription model lets you select a trusted local directory or explicitly download multilingual Whisper weights via Hugging Face. Downloads require network access. The app loads downloaded weights on CPU before saving the selection. This overrides OPENVOXIS_MODEL until you restore the environment setting. Cached weights remain on disk.
+
+When speaker identification is enabled, new transcripts can provide voice previews for comparing profiles before merging. A preview references a segment of the original recording up to six seconds long. No audio copy is stored. Removing the source recording makes that excerpt unavailable. Voice embeddings remain in the voice library.
+
 | Variable | Purpose |
 | --- | --- |
 | OPENVOXIS_PYTHON | Absolute path to the virtual environment's Python executable |

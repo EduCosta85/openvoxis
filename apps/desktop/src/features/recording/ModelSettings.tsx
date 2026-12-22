@@ -1,0 +1,36 @@
+import {invoke} from "@tauri-apps/api/core";
+import {useState} from "react";
+
+type Props={pt:boolean;disabled:boolean;model?:string;refresh:()=>void};
+
+export function ModelSettings({pt,disabled,model,refresh}:Props){
+  const [size,setSize]=useState("base");
+  const [busy,setBusy]=useState(false);
+  const [error,setError]=useState("");
+  const label=(a:string,b:string)=>pt?a:b;
+  async function configure(choice:string){
+    setBusy(true);setError("");
+    try{
+      await invoke("configure_model",{size:choice});
+      refresh();
+    }catch(e){setError(String(e))}
+    finally{setBusy(false)}
+  }
+  return <details>
+    <summary>{label("Modelo de transcrição","Transcription model")}</summary>
+    <p style={{overflowWrap:"anywhere"}}>{model||label("Nenhum modelo configurado","No configured model")}</p>
+    <fieldset disabled={disabled||busy} className="fields">
+      <button onClick={()=>configure("folder")}>{label("Escolher pasta local do Whisper","Choose local Whisper folder")}</button>
+      <button onClick={()=>configure("default")}>{label("Voltar à configuração de ambiente","Use environment setting")}</button>
+      <p>{label("O download acessa o Hugging Face e pode consumir vários GB. Não envia áudio. Requer Python com faster-whisper.","The download connects to Hugging Face and may use several GB. No audio is sent. Requires Python with faster-whisper.")}</p>
+      <label>{label("Modelo multilíngue","Multilingual model")}
+        <select value={size} onChange={e=>setSize(e.target.value)}>
+          {["tiny","base","small","medium"].map(name=><option key={name}>{name}</option>)}
+        </select>
+      </label>
+      <button onClick={()=>configure(size)}>{label("Baixar, validar e usar","Download, validate and use")}</button>
+    </fieldset>
+    {busy&&<p role="status">{label("Configurando modelo…","Setting up model…")}</p>}
+    {error&&<p role="alert">{error}</p>}
+  </details>
+}

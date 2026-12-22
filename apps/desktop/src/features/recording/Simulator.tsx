@@ -1,3 +1,4 @@
+import {ModelSettings} from "./ModelSettings";
 import {Metrics} from "./Metrics";
 import {CallPrompt} from "./CallPrompt";
 import {timeline,currentSpeech,type Frame} from "./timeline";
@@ -43,7 +44,7 @@ export function Simulator() {
   const [metrics,setMetrics]=useState(false);
   const [zone,setZone]=useState(localStorage.getItem("zone")||"");
   const zones=Intl.supportedValuesOf("timeZone");
-  const [checks,setChecks]=useState<{platform:string;queue:number;worker?:string;ffmpeg:boolean;voices:boolean|null}>();
+  const [checks,setChecks]=useState<{platform:string;queue:number;model?:string;worker?:string;ffmpeg:boolean;voices:boolean|null}>();
   function check(){void invoke<NonNullable<typeof checks>>("diagnostics").then(setChecks).catch(e=>setWarning(String(e)))}
   const [rows, setRows] = useState<Session[]>([]);
   const [busy, setBusy] = useState(true);
@@ -145,6 +146,7 @@ export function Simulator() {
     </header>
     <details onToggle={e=>{setMetrics(e.currentTarget.open);if(e.currentTarget.open)check()}}>
       <summary>{pt?"Diagnóstico local":"Local diagnostics"}</summary>
+      <ModelSettings disabled={!!active||!!job} model={checks?.model} refresh={check} pt={pt}/>
       {metrics&&<Metrics pt={pt}/>}
       <label>{pt?"Fuso de exibição e importação":"Display and import time zone"} <select value={zone} onChange={e=>{setZone(e.target.value);localStorage.setItem("zone",e.target.value)}}>
        <option value="">{pt?"Sistema":"System"}</option><option value="UTC">UTC</option>

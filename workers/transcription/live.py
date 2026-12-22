@@ -7,6 +7,18 @@ import wave
 from pathlib import Path
 
 
+if "unique_turns" not in globals():
+    if __package__:
+        from .echo import unique_turns
+    else:
+        from echo import unique_turns
+
+
+def preview(turns):
+    candidates = [(at, source, source, text) for track in turns.values() for at, source, text in track]
+    return [(at, name, text) for at, _, name, text in unique_turns(candidates)][-60:]
+
+
 def window(path, start):
     import numpy as np
     with wave.open(str(path), "rb") as wav:
@@ -41,10 +53,9 @@ def follow(model, paths, language, done):
             keep = [item for item in turns[path] if item[0] < start / 48000]
             revised = [(start / 48000 + s.start, path.stem, s.text.strip())
                        for s in segments if s.text.strip()]
-            turns[path] = keep + revised
+            turns[path] = (keep + revised)[-120:]
             heads[path] = end
-            combined = sorted(item for track in turns.values() for item in track)
-            print(json.dumps(combined[-60:]), flush=True)
+            print(json.dumps(preview(turns)), flush=True)
         done.wait(1)
 
 
