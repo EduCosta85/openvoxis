@@ -383,3 +383,119 @@ pub async fn describe_frame(
     db.put(&key, "screens", &json!(events).to_string())
         .map_err(|e| e.to_string())
 }
+
+#[cfg(target_os = "macos")]
+fn presenter(target: &str) -> Result<String, String> {
+    use std::ffi::{c_char, CStr, CString};
+    extern "C" {
+        fn ov_windows(selection: *const c_char, dest: *const c_char) -> *mut c_char;
+        fn ov_release(text: *mut c_char);
+    }
+    let key = CString::new(target).map_err(|_| "Invalid selection")?;
+    // A null destination requests an accessibility probe without capturing pixels.
+    unsafe {
+        let ptr = ov_windows(key.as_ptr(), std::ptr::null());
+        if ptr.is_null() {
+            return Err("Select a visible Teams window and check Accessibility and Screen Recording permissions".into());
+        }
+        let name = CStr::from_ptr(ptr).to_string_lossy().into_owned();
+        ov_release(ptr);
+        Ok(name)
+    }
+}
+
+#[cfg(target_os = "windows")]
+fn presenter(target: &str) -> Result<String, String> {
+    use std::os::windows::process::CommandExt;
+    let out = std::process::Command::new("powershell.exe")
+        .creation_flags(0x08000000)
+        .args([
+            "-NoProfile",
+            "-NonInteractive",
+            "-Command",
+            include_str!("../../../../native/windows/share.ps1"),
+        ])
+        .env("OV_TARGET", target)
+        .output()
+        .map_err(|e| e.to_string())?;
+    if !out.status.success() {
+        return Err("Select a visible Teams window".into());
+    }
+    Ok(String::from_utf8_lossy(&out.stdout).trim().to_owned())
+}
+
+#[cfg(not(any(target_os = "windows", target_os = "macos")))]
+fn presenter(_: &str) -> Result<String, String> {
+    Err("Teams sharing unavailable".into())
+}
+
+#[tauri::command]
+pub async fn share_signal(
+    app: tauri::AppHandle,
+    id: String,
+    target: String,
+) -> Result<String, String> {
+    recording(&app.state::<App>(), &id)?;
+    tauri::async_runtime::spawn_blocking(move || presenter(&target))
+        .await
+        .map_err(|e| e.to_string())?
+}
+
+fn transition(events: &mut Vec<Value>, at: u64, name: &str) -> bool {
+    let previous = events
+        .iter()
+        .rev()
+        .find(|v| matches!(v["type"].as_str(), Some("share_start" | "share_end")))
+        .filter(|v| v["type"] == "share_start")
+        .and_then(|v| v["text"].as_str())
+        .unwrap_or("");
+    if previous == name {
+        return false;
+    }
+    if !previous.is_empty() {
+        events.push(json!({"type":"share_end","at":at,"text":""}));
+    }
+    if !name.is_empty() {
+        events.push(json!({"type":"share_start","at":at,"text":name}));
+    }
+    true
+}
+
+pub fn update_share(db: &Store, id: &str, now: i64, name: &str) -> Result<(), String> {
+    let (current, ms) = db.current(now).map_err(|e| e.to_string())?;
+    if current != id {
+        return Err("Recording ended".into());
+    }
+    let raw = db.get(id, "screens").map_err(|e| e.to_string())?;
+    let mut events = if raw.is_empty() {
+        vec![]
+    } else {
+        serde_json::from_str(&raw).map_err(|e| e.to_string())?
+    };
+    if transition(&mut events, ms as u64 / 1000, name.trim()) {
+        db.put(id, "screens", &json!(events).to_string())
+            .map_err(|e| e.to_string())?;
+    }
+    Ok(())
+}
+
+#[tauri::command]
+pub fn share_event(app: State<App>, id: String, name: String) -> Result<(), String> {
+    let db = app.0.lock().map_err(|_| "Storage unavailable")?;
+    update_share(&db, &id, app.1.now_ms(), &name)
+}
+
+#[test]
+fn sharing_transitions_do_not_duplicate_or_lose_presenter_changes() {
+    let mut events = vec![];
+    assert!(!transition(&mut events, 0, ""));
+    assert!(transition(&mut events, 5, "Alex"));
+    events.push(json!({"at":8,"text":"Slide"}));
+    assert!(!transition(&mut events, 10, "Alex"));
+    assert!(transition(&mut events, 12, "you"));
+    assert!(transition(&mut events, 15, ""));
+    assert!(!transition(&mut events, 19, ""));
+    assert_eq!(events.len(), 5);
+    assert_eq!(events[2]["type"], "share_end");
+    assert_eq!(events[3]["text"], "you");
+}

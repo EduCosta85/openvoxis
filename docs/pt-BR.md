@@ -46,3 +46,9 @@ Pause a fila para concluir a reunião em processamento e adiar as seguintes. A p
 Em Diagnóstico local, CPU e memória incluem processos filhos. GPU mostra a utilização do dispositivo mais ocupado no Mac ou do motor mais ocupado no Windows, incluindo outros aplicativos. A falta de um contador aparece como indisponível. Em reuniões transcritas nesta versão, abra Tempo por etapa para consultar os tempos medidos no processamento final.
 
 Em Vozes, silêncio e eco, ative Identificar vozes ao vivo para usar o banco local e os dois modelos de voz durante a reunião. A primeira versão da fala exibe o canal. A revisão pode exibir o nome conhecido ou um número provisório, como #1. Os números valem somente nessa gravação. O processamento final decide quais perfis serão persistidos. Na falta dos modelos, o texto ao vivo continua com os canais e um aviso.
+
+## Detecção experimental de compartilhamento
+
+Na gravação, selecione a janela da chamada e marque a opção do Teams antes de iniciar as capturas. O OpenVoxis consulta sinais de acessibilidade em português e inglês, como o controle de parar de compartilhar e o nome de quem está apresentando. O modo aguarda um sinal antes da primeira captura e registra transições na linha do tempo. No Mac, requer Acessibilidade e Gravação de Tela. Se o Teams ocultar os controles ou alterar os rótulos, pode haver falhas de detecção.
+
+O aplicativo salva a janela selecionada inteira, inclusive conversas visíveis nela. Ao apresentar outra janela, o conteúdo pode não aparecer na janela da chamada. Verifique as miniaturas e interrompa antes de exibir algo sensível.

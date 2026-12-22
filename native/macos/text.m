@@ -20,6 +20,7 @@ void ov_release(char *text) { free(text); }
 
 #import <ScreenCaptureKit/ScreenCaptureKit.h>
 #import <AppKit/AppKit.h>
+#import "share.h"
 
 // Called from the blocking pool, never from the AppKit event loop.
 char *ov_windows(const char *selection, const char *destination) {
@@ -44,6 +45,7 @@ char *ov_windows(const char *selection, const char *destination) {
                     continue;
                 }
                 if (![target isEqualToString:key]) continue;
+                if (!destination) return ov_share(w);
                 SCContentFilter *filter = [[SCContentFilter alloc] initWithDesktopIndependentWindow:w];
                 SCStreamConfiguration *config = [SCStreamConfiguration new];
                 double scale = MIN(1., 1920./MAX(w.frame.size.width,w.frame.size.height));

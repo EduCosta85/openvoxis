@@ -88,6 +88,7 @@ fn sessions(
                     }
                 }
             }
+            let _ = screen::update_share(&db, key, now, "");
             db.stop(key, now).map_err(|e| e.to_string())?;
         }
         "list" => (),
@@ -212,6 +213,8 @@ fn main() {
             live::live_text,
             screen::add_screen,
             screen::available_windows,
+            screen::share_signal,
+            screen::share_event,
             screen::describe_frame,
             media::retention,
             media::import_files,

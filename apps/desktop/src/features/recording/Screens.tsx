@@ -19,6 +19,8 @@ export function Screens({id,at,pt,jump,live,onFrames}:{onFrames?:(frames:Frame[]
  }
  const [choices,setChoices]=useState<[string,string][]>([]);
  const [selected,setSelected]=useState("");
+ const [teamsOnly,setTeamsOnly]=useState(false);
+ const [presenter,setPresenter]=useState("");
  const [watch,setWatch]=useState(false);
  const time=useRef(at);
  time.current=at;
@@ -32,11 +34,20 @@ export function Screens({id,at,pt,jump,live,onFrames}:{onFrames?:(frames:Frame[]
  useEffect(()=>{
    if(!live||!watch||!selected)return;
    let stopped=false;
+   let previous="";
+   setPresenter("");
    let timer:ReturnType<typeof setTimeout>;
    async function sample(){
      setBusy(true);setError("");
      try{
-       await invoke("add_screen",{id,at:Math.floor(time.current),target:selected,capture:false});
+       const who=teamsOnly?await invoke<string>("share_signal",{id,target:selected}):"";
+       if(stopped)return;
+       if(teamsOnly&&who!==previous){
+         await invoke("share_event",{id,name:who});
+         if(stopped)return;
+         previous=who;setPresenter(who);
+       }
+       if(!teamsOnly||who)await invoke("add_screen",{id,at:Math.floor(time.current),target:selected,capture:false});
        await refresh();
        if(!stopped)timer=setTimeout(sample,5000);
      }catch(e){
@@ -44,8 +55,11 @@ export function Screens({id,at,pt,jump,live,onFrames}:{onFrames?:(frames:Frame[]
      }finally{setBusy(false)}
    }
    void sample();
-   return ()=>{stopped=true;clearTimeout(timer)};
- },[id,watch,selected,live]);
+   return ()=>{
+     stopped=true;clearTimeout(timer);
+     if(teamsOnly)void invoke("share_event",{id,name:""}).then(refresh).catch(()=>{});
+   };
+ },[id,watch,selected,live,teamsOnly]);
  const mac=/Mac/.test(navigator.platform);
  async function refresh(){
    const raw=await invoke<string>("extra",{id,key:"screens"});
@@ -65,7 +79,7 @@ export function Screens({id,at,pt,jump,live,onFrames}:{onFrames?:(frames:Frame[]
    finally{setBusy(false)}
  }
  return <>
- {watch&&<aside role="status">{label("Captura de janela ativa","Capturing window")} · {choices.find(x=>x[0]===selected)?.[1]}
+ {watch&&<aside role="status">{teamsOnly?(presenter?label("Apresentador","Presenter")+" · "+presenter:label("Aguardando compartilhamento no Teams","Waiting for Teams screen sharing")):label("Captura de janela ativa","Capturing window")} · {choices.find(x=>x[0]===selected)?.[1]}
    <button onClick={()=>setWatch(false)}>{label("Parar capturas","Stop snapshots")}</button>
  </aside>}
  {error&&<p role="alert">{error}</p>}
@@ -80,6 +94,7 @@ export function Screens({id,at,pt,jump,live,onFrames}:{onFrames?:(frames:Frame[]
           {choices.map(([key,title])=><option key={key} value={key}>{title}</option>)}
         </select>
         <p>{label("Salva a janela inteira com OCR, inclusive mensagens e mudanças de conteúdo, até parar ou encerrar a gravação.","Saves the whole window with OCR, including messages and content changes, until snapshots or recording stop.")}</p>
+        <label><input type="checkbox" checked={teamsOnly} onChange={e=>setTeamsOnly(e.target.checked)}/>{label("Somente quando detectar compartilhamento na janela do Teams (experimental)","Only when sharing is detected in the selected Teams window (experimental)")}</label>
         <button disabled={!selected} onClick={()=>{setClear(false);setWatch(true)}}>{label("Capturar a cada 5 segundos","Capture every 5 seconds")}</button>
       </>}
     </>}
