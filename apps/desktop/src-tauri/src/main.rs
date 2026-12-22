@@ -31,6 +31,7 @@ fn sessions(
     live: Option<bool>,
     language: Option<String>,
     input: Option<String>,
+    options: Option<serde_json::Value>,
 ) -> Result<Vec<Session>, String> {
     let db = app.0.lock().map_err(|_| "Storage unavailable")?;
     let now = app.1.now_ms();
@@ -53,7 +54,11 @@ fn sessions(
                             .map_err(|e| e.to_string())?;
                         if live == Some(true) {
                             if let Ok(mut worker) = app.4.lock() {
-                                worker.start(&app.3.join(&session.id), &lang)
+                                worker.start(
+                                    &app.3.join(&session.id),
+                                    &lang,
+                                    &options.unwrap_or_default(),
+                                )
                             }
                         }
                         *active = Some((session.id, capture));
@@ -189,6 +194,7 @@ fn main() {
             sessions,
             levels,
             mute,
+            switch_input,
             diagnostics,
             models::configure_model,
             resources,
@@ -244,7 +250,11 @@ fn edit(
 }
 
 #[tauri::command]
-async fn transcribe(app: State<'_, App>, id: String) -> Result<String, String> {
+async fn transcribe(
+    app: State<'_, App>,
+    id: String,
+    options: Option<serde_json::Value>,
+) -> Result<String, String> {
     let paths = tracks(app.clone(), id.clone());
     if paths.is_empty() {
         return Err("No audio".into());
@@ -283,6 +293,7 @@ async fn transcribe(app: State<'_, App>, id: String) -> Result<String, String> {
             profiles.insert(key, serde_json::from_str(&pair).map_err(|e| e.to_string())?);
         }
         let mut cmd = std::process::Command::new(python);
+        speech_settings(&mut cmd, &options.unwrap_or_default());
         if managed {
             cmd.env_remove("OPENVOXIS_VOICES");
         }
@@ -517,6 +528,16 @@ fn voice_bank(
 }
 
 #[tauri::command]
+fn switch_input(app: State<App>, id: String, input: String) -> Result<(), String> {
+    let mut active = app.2.lock().map_err(|_| "Audio unavailable")?;
+    let (_, capture) = active
+        .as_mut()
+        .filter(|(key, _)| key == &id)
+        .ok_or("Recording ended")?;
+    capture.switch_input(&input)
+}
+
+#[tauri::command]
 fn mute(app: State<App>, id: String, index: usize, value: bool) -> Result<(), String> {
     let active = app.2.lock().map_err(|_| "Audio unavailable")?;
     let (_, capture) = active
@@ -556,7 +577,12 @@ fn diagnostics(app: State<App>) -> serde_json::Value {
                 .is_file()
             })
         });
-    serde_json::json!({"platform":std::env::consts::OS,"queue":pending,"worker":runtime(&app.3).err(),"model":app.3.parent().and_then(|p|models::selected(p).ok()),"ffmpeg":ffmpeg,"voices":voices})
+    let live_model = app
+        .3
+        .parent()
+        .ok_or_else(|| "Missing data directory".to_string())
+        .and_then(|p| models::resolve(p, true));
+    serde_json::json!({"liveModel":live_model.as_ref().ok(),"liveError":live_model.as_ref().err(),"platform":std::env::consts::OS,"queue":pending,"worker":runtime(&app.3).err(),"model":app.3.parent().and_then(|p|models::selected(p).ok()),"ffmpeg":ffmpeg,"voices":voices})
 }
 
 #[tauri::command]
@@ -595,4 +621,25 @@ async fn resources() -> Result<(f32, u64, usize), String> {
     })
     .await
     .map_err(|e| e.to_string())?
+}
+
+fn speech_settings(cmd: &mut std::process::Command, options: &serde_json::Value) {
+    let minimum = options["minimum"]
+        .as_u64()
+        .filter(|n| (40..=95).contains(n))
+        .unwrap_or(55);
+    let silence = options["silence"]
+        .as_u64()
+        .filter(|n| (200..=3000).contains(n))
+        .unwrap_or(2000);
+    cmd.env("OPENVOXIS_MINIMUM", minimum.to_string())
+        .env("OPENVOXIS_SILENCE", silence.to_string())
+        .env(
+            "OPENVOXIS_ECHO",
+            if options["echo"] == false {
+                "off"
+            } else {
+                "on"
+            },
+        );
 }

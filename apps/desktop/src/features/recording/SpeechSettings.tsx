@@ -1,0 +1,25 @@
+import {useState} from "react";
+import {speechOptions} from "../../ipc/sessions";
+
+export function SpeechSettings({pt,disabled}:{pt:boolean;disabled:boolean}){
+  const [options,setOptions]=useState(speechOptions);
+  const label=(a:string,b:string)=>pt?a:b;
+  function save(key:string,value:string){
+    localStorage.setItem(key,value);
+    setOptions(speechOptions());
+  }
+  return <details>
+    <summary>{label("Vozes, silêncio e eco","Voices, silence and echo")}</summary>
+    <fieldset className="fields" disabled={disabled}>
+      <label>{label("Pausa mínima para separar a fala","Minimum silence to split speech")} · {options.silence} ms
+        <input type="range" min="200" max="3000" step="100" value={options.silence} onChange={e=>save("vad-ms",e.target.value)}/>
+      </label>
+      <label>{label("Similaridade mínima nos dois modelos de voz","Minimum similarity in both speaker models")} · {(options.minimum/100).toFixed(2)}
+        <input type="range" min="40" max="95" value={options.minimum} onChange={e=>save("voice-minimum",e.target.value)}/>
+      </label>
+      <p>{label("Valores menores podem unir pessoas diferentes. Valores maiores podem criar perfis repetidos.","Lower values may merge different people. Higher values may create duplicate profiles.")}</p>
+      <label><input type="checkbox" checked={options.echo} onChange={e=>save("filter-echo",String(e.target.checked))}/>{label("Remover frases duplicadas simultâneas do microfone","Remove simultaneous duplicate microphone phrases")}</label>
+      <button onClick={()=>{for(const k of ["filter-echo","voice-minimum","vad-ms"])localStorage.removeItem(k);setOptions(speechOptions())}}>{label("Restaurar padrões","Restore defaults")}</button>
+    </fieldset>
+  </details>
+}

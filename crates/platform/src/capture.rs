@@ -50,6 +50,31 @@ impl Capture {
         validate_start(tracks.0.iter().map(|t| t.problem.as_deref()))?;
         Ok(tracks)
     }
+    pub fn switch_input(&mut self, input: &str) -> Result<()> {
+        let t = self
+            .0
+            .iter_mut()
+            .find(|track| !track.output)
+            .ok_or("Microphone is disabled")?;
+        let gate = Arc::new(AtomicBool::new(false));
+        let (stream, errors) = connect(
+            false,
+            self.1,
+            Some(input),
+            t.sender.clone(),
+            t.muted.clone(),
+            t.peak.clone(),
+            Some(gate.clone()),
+        )?;
+        // The new device is running but cannot enqueue samples until the old stream drops.
+        t.stream = Some(stream);
+        gate.store(true, Ordering::Release);
+        t.errors = errors;
+        t.problem = None;
+        self.2 = Some(input.to_owned());
+        Ok(())
+    }
+
     pub fn mute(&self, index: usize, value: bool) -> Result<()> {
         self.0
             .get(index)
@@ -77,6 +102,7 @@ impl Capture {
                     t.sender.clone(),
                     t.muted.clone(),
                     t.peak.clone(),
+                    None,
                 ) {
                     Ok((stream, errors)) => {
                         t.stream = Some(stream);
@@ -160,6 +186,7 @@ fn track(path: &Path, output: bool, start: Instant, input: Option<&str>) -> Resu
         sender.clone(),
         muted.clone(),
         peak.clone(),
+        None,
     ) {
         Ok((stream, errors)) => (Some(stream), errors, None),
         Err(e) => (None, sync_channel(1).1, Some(e)),
@@ -194,6 +221,7 @@ fn connect(
     tx: std::sync::mpsc::SyncSender<Block>,
     muted: Arc<AtomicBool>,
     peak: Arc<AtomicU32>,
+    gate: Option<Arc<AtomicBool>>,
 ) -> Result<(cpal::Stream, std::sync::mpsc::Receiver<String>)> {
     let host = cpal::default_host();
     let device = if output {
@@ -239,6 +267,12 @@ fn connect(
             config.config(),
             fmt,
             move |data, _| {
+                if gate
+                    .as_ref()
+                    .is_some_and(|enabled| !enabled.load(Ordering::Acquire))
+                {
+                    return;
+                }
                 let at = (start.elapsed().as_secs_f64() * RATE as f64) as u64;
                 let mut mono: Vec<f32> = data
                     .bytes()

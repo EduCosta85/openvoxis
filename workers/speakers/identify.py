@@ -66,7 +66,7 @@ class Voices:
                     raise ValueError("Invalid voice embedding")
                 pair.append(vector / norm)
         scores = [[float(a @ b) for a, b in zip(pair, previous)] for previous in self.bank.values()]
-        index = choose(scores)
+        index = choose(scores, minimum=int(os.getenv("OPENVOXIS_MINIMUM", "55")) / 100)
         if index is not None:
             key = list(self.bank)[index]
             example(self.examples, key, path.stem, start, len(audio) / 48000)

@@ -27,15 +27,27 @@ impl Live {
         self.latest = Arc::default();
         self.problem = None;
     }
-    pub fn start(&mut self, dir: &std::path::Path, language: &str) {
+    pub fn start(&mut self, dir: &std::path::Path, language: &str, options: &serde_json::Value) {
         self.stop();
-        if let Err(e) = self.spawn(dir, language) {
+        if let Err(e) = self.spawn(dir, language, options) {
             self.problem = Some(e)
         }
     }
-    fn spawn(&mut self, dir: &std::path::Path, language: &str) -> Result<(), String> {
-        let (python, model) = runtime(dir.parent().ok_or("Missing meetings directory")?)?;
-        let mut child = Command::new(python)
+    fn spawn(
+        &mut self,
+        dir: &std::path::Path,
+        language: &str,
+        options: &serde_json::Value,
+    ) -> Result<(), String> {
+        let root = dir
+            .parent()
+            .and_then(|p| p.parent())
+            .ok_or("Missing application directory")?;
+        let python = models::python(root)?;
+        let model = models::resolve(root, true)?;
+        let mut cmd = Command::new(python);
+        speech_settings(&mut cmd, options);
+        let mut child = cmd
             .env("HF_HUB_OFFLINE", "1")
             .env("OPENVOXIS_LANGUAGE", language)
             .args([

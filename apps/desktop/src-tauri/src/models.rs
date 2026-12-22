@@ -54,13 +54,30 @@ pub fn check(path: PathBuf) -> Result<PathBuf, String> {
     )
 }
 
+fn preference(root: &Path, live: bool) -> PathBuf {
+    root.join(if live {
+        "whisper-live-path"
+    } else {
+        "whisper-path"
+    })
+}
+
+pub fn resolve(root: &Path, live: bool) -> Result<PathBuf, String> {
+    let pref = preference(root, live);
+    match std::fs::read_to_string(&pref) {
+        Ok(path) => check(PathBuf::from(&path)).map_err(|e| format!("{path}: {e}")),
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound && live => selected(root),
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => check(
+            std::env::var_os("OPENVOXIS_MODEL")
+                .map(PathBuf::from)
+                .unwrap_or_default(),
+        ),
+        Err(e) => Err(format!("{}: {e}", pref.display())),
+    }
+}
+
 pub fn selected(root: &Path) -> Result<PathBuf, String> {
-    let path = std::fs::read_to_string(root.join("whisper-path"))
-        .ok()
-        .map(PathBuf::from)
-        .or_else(|| std::env::var_os("OPENVOXIS_MODEL").map(PathBuf::from))
-        .unwrap_or_default();
-    check(path)
+    resolve(root, false)
 }
 
 static BUSY: AtomicBool = AtomicBool::new(false);
@@ -72,7 +89,11 @@ impl Drop for Guard {
 }
 
 #[tauri::command]
-pub async fn configure_model(app: tauri::AppHandle, size: String) -> Result<(), String> {
+pub async fn configure_model(
+    app: tauri::AppHandle,
+    size: String,
+    live: Option<bool>,
+) -> Result<(), String> {
     if BUSY.swap(true, Ordering::AcqRel) {
         return Err("Installation already running".into());
     }
@@ -83,7 +104,7 @@ pub async fn configure_model(app: tauri::AppHandle, size: String) -> Result<(), 
         .parent()
         .ok_or("Missing data directory")?
         .to_owned();
-    let pref = root.join("whisper-path");
+    let pref = preference(&root, live.unwrap_or(false));
     if size == "runtime" {
         return tauri::async_runtime::spawn_blocking(move || {
             let _guard = guard;
@@ -142,6 +163,12 @@ fn incomplete_model_does_not_replace_runtime() {
         assert!(selected(&dir).is_err());
         std::fs::write(dir.join(name), [1]).unwrap();
     }
+    assert_eq!(selected(&dir).unwrap(), dir);
+    assert_eq!(resolve(&dir, true).unwrap(), dir);
+    std::fs::write(preference(&dir, true), [255]).unwrap();
+    assert!(resolve(&dir, true)
+        .unwrap_err()
+        .contains("whisper-live-path"));
     assert_eq!(selected(&dir).unwrap(), dir);
     std::fs::remove_dir_all(dir).unwrap();
 }

@@ -23,7 +23,7 @@ The Tauri window provides the Rust session commands. Opening the Vite URL alone 
 
 ## Working with meetings
 
-- Select sources, mute individual tracks, mark a moment and follow provisional text. The Teams reminder is opt-in and checks Teams input activity and English and Portuguese window titles. Always confirm recording yourself.
+- Select sources, switch microphone while recording, mute individual tracks, mark a moment and follow provisional text. The Teams reminder is opt-in and checks Teams input activity and English and Portuguese window titles. Always confirm recording yourself.
 - Import multiple media files or select a legacy Recorder *_transcript.json file. FFmpeg must be on PATH or set OPENVOXIS_FFMPEG to its executable. The importer looks for adjacent metadata, notes and M4A tracks. Check Include Recorder screenshots and OCR to migrate adjacent screen events and available PNG or HEIC images. HEIC conversion uses sips on Mac and requires compatible FFmpeg support elsewhere. OCR remains readable if an image cannot be converted. A new session is created on each import. Originals stay in place.
 - Review linked playback, timestamped text, notes, tags and favorites. Attach a PNG or select a screen region on macOS. During recording you can also select one visible window for periodic snapshots. OCR runs locally. The entire window can be saved, including chats and content changes. Stop snapshots before switching sensitive content into that window. Deleting images preserves recognized text.
 - Use the assistant on demand or once a minute during capture. Review quoted evidence before accepting suggestions. Ask questions, include selected text files or search previous local meetings. Export an HTML report.
@@ -34,7 +34,7 @@ For CPU transcription, install uv and choose Local diagnostics → Transcription
 
 For a developer-managed setup, install a Python 3.13 environment with `uv sync --locked --all-packages --extra cpu`. Add `--extra voices` for speaker matching. Launch the desktop app from the configured environment.
 
-Local diagnostics → Transcription model lets you select a trusted local directory or explicitly download multilingual Whisper weights via Hugging Face. Downloads require network access. The app loads downloaded weights on CPU before saving the selection. This overrides OPENVOXIS_MODEL until you restore the environment setting. Cached weights remain on disk.
+Local diagnostics → Transcription model lets you select a trusted local directory or explicitly download multilingual Whisper weights via Hugging Face. Downloads require network access. The app loads downloaded weights on CPU before saving the selection. This overrides OPENVOXIS_MODEL until you restore the environment setting. Cached weights remain on disk. Choose a separate lightweight model for live text or share the final model. Speech settings control minimum silence, speaker similarity and cross-channel text deduplication.
 
 When speaker identification is enabled, new transcripts can provide voice previews for comparing profiles before merging. A preview references a segment of the original recording up to six seconds long. No audio copy is stored. Removing the source recording makes that excerpt unavailable. Voice embeddings remain in the voice library.
 

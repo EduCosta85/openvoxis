@@ -59,6 +59,7 @@ def transcript(model, paths, voices=None, heard=None, detect=False):
             if language is None:
                 continue
         segments, _ = model.transcribe(str(path), language=language, vad_filter=True,
+            vad_parameters={"min_silence_duration_ms": int(os.getenv("OPENVOXIS_SILENCE", "2000"))},
                                        condition_on_previous_text=False)
         for segment in segments:
             if segment.text.strip():

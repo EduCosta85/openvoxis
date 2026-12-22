@@ -49,6 +49,7 @@ def follow(model, paths, language, done):
             if end < head + 3 * 48000 or audio is None:
                 continue
             segments, _ = model.transcribe(audio, language=language, vad_filter=True,
+            vad_parameters={"min_silence_duration_ms": int(os.getenv("OPENVOXIS_SILENCE", "2000"))},
                                            condition_on_previous_text=False)
             keep = [item for item in turns[path] if item[0] < start / 48000]
             revised = [(start / 48000 + s.start, path.stem, s.text.strip())

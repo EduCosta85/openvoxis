@@ -1,5 +1,11 @@
 """Conservative cross-channel echo filtering for live and final turns."""
+import os
+
+
 def unique_turns(turns):
+    if os.getenv("OPENVOXIS_ECHO") == "off":
+        yield from sorted(turns)
+        return
     # Remove only long, simultaneous, word-for-word copies on the microphone.
     import re
     from collections import defaultdict

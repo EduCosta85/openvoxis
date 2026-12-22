@@ -1,3 +1,4 @@
+import {SpeechSettings} from "./SpeechSettings";
 import {ModelSettings} from "./ModelSettings";
 import {Metrics} from "./Metrics";
 import {CallPrompt} from "./CallPrompt";
@@ -8,7 +9,7 @@ import {Voices,voices,showNames,type Profiles} from "./Voices";
 import {Assistant} from "./Assistant";
 import {invoke,convertFileSrc} from "@tauri-apps/api/core";
 import {useEffect, useState, useRef, useMemo} from "react";
-import {sessions, type Session} from "../../ipc/sessions";
+import {sessions, speechOptions, type Session} from "../../ipc/sessions";
 import {messages} from "../../locales";
 
 function duration(ms: number) {
@@ -44,13 +45,24 @@ export function Simulator() {
   const [metrics,setMetrics]=useState(false);
   const [zone,setZone]=useState(localStorage.getItem("zone")||"");
   const zones=Intl.supportedValuesOf("timeZone");
-  const [checks,setChecks]=useState<{platform:string;queue:number;model?:string;worker?:string;ffmpeg:boolean;voices:boolean|null}>();
+  const [checks,setChecks]=useState<{platform:string;queue:number;model?:string;liveModel?:string;liveError?:string;worker?:string;ffmpeg:boolean;voices:boolean|null}>();
   function check(){void invoke<NonNullable<typeof checks>>("diagnostics").then(setChecks).catch(e=>setWarning(String(e)))}
   const [rows, setRows] = useState<Session[]>([]);
   const [busy, setBusy] = useState(true);
   const [error, setError] = useState("");
   const [tick, setTick] = useState(0);
   const active = rows.find(row => row.status === "running");
+  const [switching,setSwitching]=useState(false);
+  async function chooseInput(next:string){
+    setSwitching(true);
+    try{
+      if(active)await invoke("switch_input",{id:active.id,input:next});
+      setInput(next);
+      localStorage.setItem("microphone",next);
+      setWarning("");
+    }catch(e){setWarning(String(e))}
+    finally{setSwitching(false)}
+  }
   const [profiles,setProfiles]=useState<Profiles>({});
   useEffect(()=>{void voices().then(setProfiles).catch(e=>setWarning(String(e)))},[rows]);
   const [query,setQuery]=useState("");
@@ -72,7 +84,7 @@ export function Simulator() {
       for(const [i,id] of ids.entries()){
         setJob((pt?"Transcrevendo ":"Transcribing ")+(i+1)+"/"+ids.length);
         try{
-          const transcript=await invoke<string>("transcribe",{id});
+          const transcript=await invoke<string>("transcribe",{id,options:speechOptions()});
           setRows(prev=>prev.map(row=>row.id===id?{...row,transcript}:row));
         }catch(e){
           setFailures(prev=>[...prev,id.slice(0,8)+" · "+String(e)]);
@@ -148,7 +160,8 @@ export function Simulator() {
     </header>
     <details onToggle={e=>{setMetrics(e.currentTarget.open);if(e.currentTarget.open)check()}}>
       <summary>{pt?"Diagnóstico local":"Local diagnostics"}</summary>
-      <ModelSettings disabled={!!active||!!job} model={checks?.model} refresh={check} pt={pt}/>
+      <SpeechSettings pt={pt} disabled={!!active||!!job}/>
+      <ModelSettings disabled={!!active||!!job} model={checks?.model} liveModel={checks?.liveModel||checks?.liveError} refresh={check} pt={pt}/>
       {metrics&&<Metrics pt={pt}/>}
       <label>{pt?"Fuso de exibição e importação":"Display and import time zone"} <select value={zone} onChange={e=>{setZone(e.target.value);localStorage.setItem("zone",e.target.value)}}>
        <option value="">{pt?"Sistema":"System"}</option><option value="UTC">UTC</option>
@@ -163,16 +176,16 @@ export function Simulator() {
       <fieldset disabled={busy || !!active}>
         <label><input type="checkbox" checked={mic} onChange={e=>setMic(e.target.checked)}/>{pt?"Microfone":"Microphone"}</label>
         <label><input type="checkbox" checked={system} onChange={e=>setSystem(e.target.checked)}/>{pt?"Áudio do sistema":"System audio"}</label>
-        {mic&&<select value={input} onFocus={refreshInputs} onChange={e=>{setInput(e.target.value);localStorage.setItem("microphone",e.target.value)}}>
-          <option value="">{pt?"Padrão do sistema":"System default"}</option>
-          {devices.map(([id,name])=><option key={id} value={id}>{name}</option>)}
-          {input&&!devices.some(([id])=>id===input)&&<option value={input}>{pt?"Ausente · usando padrão":"Missing · using default"}</option>}
-        </select>}
         {real&&<><label><input type="checkbox" checked={live} onChange={e=>setLive(e.target.checked)}/>{pt?"Texto ao vivo":"Live text"}</label>
         <select aria-label={pt?"Idioma da fala":"Speech language"} value={language} onChange={e=>setLanguage(e.target.value)}>
           <option value="">{pt?"Automático":"Auto"}</option><option value="pt">Português</option><option value="en">English</option>
         </select></>}
       </fieldset>
+        {mic&&<select aria-label={pt?"Microfone":"Microphone"} disabled={busy||switching} value={input} onFocus={refreshInputs} onChange={e=>void chooseInput(e.target.value)}>
+          <option value="">{pt?"Padrão do sistema":"System default"}</option>
+          {devices.map(([id,name])=><option key={id} value={id}>{name}</option>)}
+          {input&&!devices.some(([id])=>id===input)&&<option value={input}>{active?(pt?"Ausente · confira o medidor":"Missing · check meter"):(pt?"Ausente · usando padrão":"Missing · using default")}</option>}
+        </select>}
       <p>{real ? pt ? "As trilhas ficam neste computador. Revise o prazo após a transcrição." : "Tracks stay on this computer. Review the deadline after transcription." : t.detail}</p>
       {active&&levels.map(([v,muted,problem],i)=><div className="meter" key={i}>
          <span>{mic&&i===0?"Mic":pt?"Sistema":"System"}</span><meter value={v} max={100}/>
@@ -283,7 +296,7 @@ function Tracks({row,pt,update,locked,remove}:{locked:boolean;remove:()=>void;ro
     setMessage("");
     try {
       if (transcribe) {
-        const transcript=await invoke<string>("transcribe",{id});
+        const transcript=await invoke<string>("transcribe",{id,options:speechOptions()});
         update({transcript});
       } else {
         await invoke("edit",{id,...draft});

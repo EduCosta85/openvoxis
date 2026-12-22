@@ -31,3 +31,9 @@ Quando a identificação de voz estiver habilitada, transcrições novas podem i
 Ao importar um arquivo terminado em _transcript.json, marque Incluir telas e OCR do Recorder para ler o arquivo _screen.jsonl e a pasta _screen ao lado dele. A linha do tempo mostra os eventos de compartilhamento, o apresentador quando informado e as descrições no instante da imagem. No Windows a conversão de HEIC depende do FFmpeg disponível. O texto é mantido mesmo sem a imagem.
 
 Em Telas, informe um modelo visual instalado no Ollama local e clique em Descrever esta imagem localmente. A descrição é gerada sob demanda, pode conter erros e é preservada com o OCR mesmo depois de apagar as imagens. A análise de uma imagem nunca é necessária para continuar gravando o áudio.
+
+## Ajustes de fala
+
+Em Diagnóstico local, escolha separadamente o modelo final e o modelo ao vivo. Sem uma escolha específica, o modo ao vivo usa o modelo final. Uma preferência ilegível gera um aviso. Restaure o padrão para voltar a usar a configuração de ambiente.
+
+Em Vozes, silêncio e eco, ajuste a pausa usada para dividir os trechos e a similaridade mínima exigida pelos dois modelos. Os padrões são 2 segundos e 0,55. O filtro textual remove frases simultâneas de cinco ou mais palavras iguais nos dois canais. Isso preserva o áudio original. O microfone selecionado pode ser trocado durante a gravação. Se o novo dispositivo não abrir, o aplicativo mantém a conexão anterior.

@@ -46,3 +46,10 @@ class Transcription(unittest.TestCase):
         self.assertEqual(len(preview(turns)), 2)
         turns["b"] = []
         self.assertEqual(preview(turns), turns["a"])
+
+    def test_echo_can_be_disabled(self):
+        from unittest.mock import patch
+        from workers.transcription.live import preview
+        text = "please send the final proposal"
+        with patch.dict("os.environ", OPENVOXIS_ECHO="off"):
+            self.assertEqual(len(preview({"a":[(0,"mic",text),(0,"system",text)]})),2)
