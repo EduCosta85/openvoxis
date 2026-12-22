@@ -17,3 +17,7 @@ These steps require hardware. Passing CI alone does not qualify a release.
 After installing the optional CPU extras, run `uv run --locked --all-packages --extra cpu python workers/transcription/test_audio.py`. This decodes a one-second, 48 kHz synthetic WAV through the real faster-whisper codec without fetching weights. The PyAV version is constrained because newer releases removed a keyword the decoder passes to av.open.
 
 For an end-to-end smoke test, pass a local CTranslate2 model directory and a synthetic speech file to `workers/transcription/transcribe.py` using the same Python environment. Verify that each timestamp, source label and spoken phrase is present. Do not commit weights, audio or logs.
+
+## Clock drift
+
+The writer compares block onset with the shared monotonic clock, ignores 15 ms of jitter and limits ongoing correction to 500 ppm. A missing interval over 100 ms is still filled with silence. The regression test simulates both directions at 400 ppm over two minutes, switching between 16 and 44.1 kHz. A separate one-hour synthetic writer check at 100 ppm with 16, 44.1 and 48 kHz segments ended within 20 ms of the reference in each direction. Physical devices, callback stalls and suspension still need independent checks.

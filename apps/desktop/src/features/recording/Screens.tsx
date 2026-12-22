@@ -19,6 +19,7 @@ export function Screens({id,at,pt,jump,live,onFrames}:{onFrames?:(frames:Frame[]
  }
  const [choices,setChoices]=useState<[string,string][]>([]);
  const [selected,setSelected]=useState("");
+ const [similar,setSimilar]=useState(false);
  const [teamsOnly,setTeamsOnly]=useState(false);
  const [presenter,setPresenter]=useState("");
  const [watch,setWatch]=useState(false);
@@ -47,7 +48,7 @@ export function Screens({id,at,pt,jump,live,onFrames}:{onFrames?:(frames:Frame[]
          if(stopped)return;
          previous=who;setPresenter(who);
        }
-       if(!teamsOnly||who)await invoke("add_screen",{id,at:Math.floor(time.current),target:selected,capture:false});
+       if(!teamsOnly||who)await invoke("add_screen",{id,at:Math.floor(time.current),target:selected,capture:false,similar});
        await refresh();
        if(!stopped)timer=setTimeout(sample,5000);
      }catch(e){
@@ -59,7 +60,7 @@ export function Screens({id,at,pt,jump,live,onFrames}:{onFrames?:(frames:Frame[]
      stopped=true;clearTimeout(timer);
      if(teamsOnly)void invoke("share_event",{id,name:""}).then(refresh).catch(()=>{});
    };
- },[id,watch,selected,live,teamsOnly]);
+ },[id,watch,selected,live,teamsOnly,similar]);
  const mac=/Mac/.test(navigator.platform);
  async function refresh(){
    const raw=await invoke<string>("extra",{id,key:"screens"});
@@ -94,6 +95,7 @@ export function Screens({id,at,pt,jump,live,onFrames}:{onFrames?:(frames:Frame[]
           {choices.map(([key,title])=><option key={key} value={key}>{title}</option>)}
         </select>
         <p>{label("Salva a janela inteira com OCR, inclusive mensagens e mudanças de conteúdo, até parar ou encerrar a gravação.","Saves the whole window with OCR, including messages and content changes, until snapshots or recording stop.")}</p>
+        <label><input type="checkbox" checked={similar} onChange={e=>setSimilar(e.target.checked)}/>{label("Ignorar pequenas mudanças visuais quando o texto reconhecido for igual (pode omitir detalhes)","Skip small visual changes with identical recognized text (may omit details)")}</label>
         <label><input type="checkbox" checked={teamsOnly} onChange={e=>setTeamsOnly(e.target.checked)}/>{label("Somente quando detectar compartilhamento na janela do Teams (experimental)","Only when sharing is detected in the selected Teams window (experimental)")}</label>
         <button disabled={!selected} onClick={()=>{setClear(false);setWatch(true)}}>{label("Capturar a cada 5 segundos","Capture every 5 seconds")}</button>
       </>}

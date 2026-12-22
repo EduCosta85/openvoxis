@@ -22,3 +22,4 @@ tauri-plugin-global-shortcut = "2.4.1"
 jiff = "0.2"
 regex = "1"
 sysinfo = { version = "0.32", default-features = false, features = ["system"] }
+png = "0.18"

@@ -375,12 +375,20 @@ fn write<W: std::io::Write + std::io::Seek>(
                 cursor += 1;
             }
         }
+        // Steer the existing resampler against the shared monotonic clock.
+        // Ignore short callback jitter. Cap correction at one frame per 2000
+        // output frames rather than cutting a block from an ahead-of-time track.
+        let delta = begin as i64 - cursor as i64;
+        let excess = (delta.abs() - 15 * RATE as i64 / 1000).max(0);
+        let ppm = delta.signum() * (excess / 2).min(500);
+        let increment = RATE as u64 * (1_000_000 + ppm) as u64;
+        let threshold = rate as u64 * 1_000_000;
         for sample in pcm {
-            phase += RATE as u64;
-            while phase >= rate as u64 {
+            phase += increment;
+            while phase >= threshold {
                 wav.write_sample((sample.clamp(-1., 1.) * 32767.) as i16)
                     .map_err(err)?;
-                phase -= rate as u64;
+                phase -= threshold;
                 cursor += 1;
             }
         }
@@ -500,4 +508,36 @@ fn checkpoint_recovery_preserves_pcm_and_ignores_partial_sample() {
     assert!(recover_wav(&path).is_err());
     assert_eq!(std::fs::read(&path).unwrap(), [1u8; 100]);
     std::fs::remove_file(path).unwrap();
+}
+
+#[test]
+fn corrects_sustained_drift_in_both_directions() {
+    for ppm in [400i64, -400] {
+        let mut buffer = std::io::Cursor::new(Vec::new());
+        let wav = WavWriter::new(
+            &mut buffer,
+            WavSpec {
+                channels: 1,
+                sample_rate: RATE,
+                bits_per_sample: 16,
+                sample_format: hound::SampleFormat::Int,
+            },
+        )
+        .unwrap();
+        let tick = |i: i64| (i * 480 * (1_000_000 - ppm) / 1_000_000) as u64;
+        write(
+            wav,
+            (1..=12000).map(|i| {
+                let rate = if i <= 6000 { 16000 } else { 44100 };
+                (tick(i), rate, vec![0.1; (rate / 100) as usize])
+            }),
+        )
+        .unwrap();
+        buffer.set_position(0);
+        let frames = hound::WavReader::new(buffer).unwrap().duration() as u64;
+        assert!(
+            frames.abs_diff(tick(12000)) < 36 * 48,
+            "{ppm} ppm: {frames}"
+        );
+    }
 }

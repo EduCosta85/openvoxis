@@ -49,6 +49,7 @@ pub async fn add_screen(
     id: String,
     at: u64,
     capture: bool,
+    similar: Option<bool>,
     target: Option<String>,
 ) -> Result<(), String> {
     let key = uuid::Uuid::parse_str(&id)
@@ -74,6 +75,7 @@ pub async fn add_screen(
     tauri::async_runtime::spawn_blocking(move || {
         let path = dir.join(format!("screen-{}.png", uuid::Uuid::new_v4()));
         let mut pending = PendingImage(Some(path.clone()));
+        let mut previous = None;
         if let Some(window) = target.as_deref() {
             recording(&app.state::<App>(), &key)?;
             window_request(Some((window, &path)))?;
@@ -86,6 +88,9 @@ pub async fn add_screen(
                 .get(&key, "screens")
                 .map_err(|e| e.to_string())?;
             let prior: Vec<Value> = serde_json::from_str(&raw).unwrap_or_default();
+            if similar == Some(true) {
+                previous = prior.last().cloned();
+            }
             if duplicate(&prior, &path) {
                 return Ok(());
             }
@@ -116,6 +121,11 @@ pub async fn add_screen(
             return Err("Choose a PNG".into());
         }
         let result = read(&path);
+        if let (Some(last), Ok(text)) = (&previous, &result) {
+            if near_duplicate(last, &path, text) {
+                return Ok(());
+            }
+        }
         let problem = result.as_ref().err().cloned();
         let state = app.state::<App>();
         let db = state.0.lock().map_err(|_| "Storage unavailable")?;
@@ -498,4 +508,100 @@ fn sharing_transitions_do_not_duplicate_or_lose_presenter_changes() {
     assert_eq!(events.len(), 5);
     assert_eq!(events[2]["type"], "share_end");
     assert_eq!(events[3]["text"], "you");
+}
+
+fn near_duplicate(last: &Value, path: &Path, text: &str) -> bool {
+    if text.trim().is_empty() || last["text"].as_str() != Some(text) {
+        return false;
+    }
+    let Some(previous) = last["path"].as_str().map(Path::new) else {
+        return false;
+    };
+    if previous.parent() != path.parent() {
+        return false;
+    }
+    compare_png(previous, path).unwrap_or(false)
+}
+
+// Decode bounded rows. Any unsupported image or decoding error keeps the new frame.
+fn compare_png(a: &Path, b: &Path) -> Option<bool> {
+    fn open(path: &Path) -> Option<png::Reader<std::io::BufReader<fs::File>>> {
+        let meta = fs::symlink_metadata(path).ok()?;
+        if !meta.is_file() || meta.len() > 32 * 1024 * 1024 {
+            return None;
+        }
+        let image = png::Decoder::new(std::io::BufReader::new(fs::File::open(path).ok()?))
+            .read_info()
+            .ok()?;
+        let info = image.info();
+        if info.interlaced
+            || info.animation_control.is_some()
+            || info.bit_depth != png::BitDepth::Eight
+            || !matches!(info.color_type, png::ColorType::Rgb | png::ColorType::Rgba)
+            || info.width > 8192
+            || info.height > 8192
+            || image.output_buffer_size()? > 64 * 1024 * 1024
+        {
+            return None;
+        }
+        Some(image)
+    }
+    let (mut left, mut right) = (open(a)?, open(b)?);
+    let (width, height) = left.info().size();
+    if right.info().size() != (width, height)
+        || left.output_color_type() != right.output_color_type()
+    {
+        return Some(false);
+    }
+    let stride = left.info().color_type.samples();
+    let mut allowance = (width as usize * height as usize / 2000).min(900);
+    for _ in 0..height {
+        let x = left.next_row().ok()??;
+        let y = right.next_row().ok()??;
+        if x.data() != y.data() {
+            for (a, b) in x
+                .data()
+                .chunks_exact(stride)
+                .zip(y.data().chunks_exact(stride))
+            {
+                if a != b {
+                    if allowance == 0 {
+                        return Some(false);
+                    }
+                    allowance -= 1;
+                }
+            }
+        }
+    }
+    left.finish().ok()?;
+    right.finish().ok()?;
+    Some(true)
+}
+
+#[test]
+fn tiny_changes_require_matching_nonempty_ocr() {
+    let dir = std::env::temp_dir().join(uuid::Uuid::new_v4().to_string());
+    fs::create_dir(&dir).unwrap();
+    let a = dir.join("old.png");
+    let b = dir.join("new.png");
+    let save = |path: &Path, n: usize| {
+        let mut encoder = png::Encoder::new(fs::File::create(path).unwrap(), 100, 100);
+        encoder.set_color(png::ColorType::Rgb);
+        let mut pixels = vec![0u8; 30000];
+        pixels[..n * 3].fill(255);
+        encoder
+            .write_header()
+            .unwrap()
+            .write_image_data(&pixels)
+            .unwrap();
+    };
+    save(&a, 0);
+    save(&b, 3);
+    let event = json!({"text":"slide 1","path":a});
+    assert!(near_duplicate(&event, &b, "slide 1"));
+    assert!(!near_duplicate(&event, &b, "slide 2"));
+    assert!(!near_duplicate(&json!({"text":"","path":a}), &b, ""));
+    save(&b, 6);
+    assert!(!near_duplicate(&event, &b, "slide 1"));
+    fs::remove_dir_all(dir).unwrap();
 }
