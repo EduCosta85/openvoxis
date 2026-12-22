@@ -50,8 +50,9 @@ pub async fn add_screen(
     at: u64,
     capture: bool,
     similar: Option<bool>,
+    margins: Option<[u8; 4]>,
     target: Option<String>,
-) -> Result<(), String> {
+) -> Result<Option<PathBuf>, String> {
     let key = uuid::Uuid::parse_str(&id)
         .map_err(|e| e.to_string())?
         .to_string();
@@ -68,7 +69,7 @@ pub async fn add_screen(
             .pick_file()
             .await
         else {
-            return Ok(());
+            return Ok(None);
         };
         Some(file.path().to_path_buf())
     };
@@ -78,7 +79,10 @@ pub async fn add_screen(
         let mut previous = None;
         if let Some(window) = target.as_deref() {
             recording(&app.state::<App>(), &key)?;
-            window_request(Some((window, &path)))?;
+            window_request(
+                Some((window, &path)),
+                check_crop(margins.unwrap_or_default())?,
+            )?;
             let state = app.state::<App>();
             recording(&state, &key)?;
             let raw = state
@@ -92,7 +96,7 @@ pub async fn add_screen(
                 previous = prior.last().cloned();
             }
             if duplicate(&prior, &path) {
-                return Ok(());
+                return Ok(None);
             }
         } else if let Some(source) = chosen {
             if source.is_symlink()
@@ -123,7 +127,7 @@ pub async fn add_screen(
         let result = read(&path);
         if let (Some(last), Ok(text)) = (&previous, &result) {
             if near_duplicate(last, &path, text) {
-                return Ok(());
+                return Ok(None);
             }
         }
         let problem = result.as_ref().err().cloned();
@@ -148,7 +152,7 @@ pub async fn add_screen(
         db.put(&key, "screens", &json!(events).to_string())
             .map_err(|e| e.to_string())?;
         pending.0 = None;
-        Ok(())
+        Ok(Some(path))
     })
     .await
     .map_err(|e| e.to_string())?
@@ -184,13 +188,30 @@ pub fn clear(db: &Store, dir: &Path, id: &str) -> Result<(), String> {
         .map_err(|e| e.to_string())
 }
 
+fn check_crop([left, top, right, bottom]: [u8; 4]) -> Result<[u8; 4], String> {
+    if left.saturating_add(right) > 90 || top.saturating_add(bottom) > 90 {
+        return Err("Keep at least 10% of each window dimension".into());
+    }
+    Ok([left, top, right, bottom])
+}
+#[test]
+fn crop_bounds() {
+    assert!(check_crop([0, 0, 0, 0]).is_ok());
+    assert!(check_crop([5, 20, 75, 5]).is_ok());
+    assert!(check_crop([50, 0, 41, 0]).is_err());
+    assert!(check_crop([0, 255, 0, 255]).is_err());
+}
 type Choices = Vec<(String, String)>;
 
 #[cfg(target_os = "macos")]
-fn window_request(target: Option<(&str, &Path)>) -> Result<Choices, String> {
+fn window_request(target: Option<(&str, &Path)>, margins: [u8; 4]) -> Result<Choices, String> {
     use std::ffi::{c_char, CStr, CString};
     extern "C" {
-        fn ov_windows(selection: *const c_char, dest: *const c_char) -> *mut c_char;
+        fn ov_windows(
+            selection: *const c_char,
+            dest: *const c_char,
+            margins: *const u8,
+        ) -> *mut c_char;
         fn ov_release(value: *mut c_char);
     }
     let args = if let Some((key, path)) = target {
@@ -204,8 +225,8 @@ fn window_request(target: Option<(&str, &Path)>) -> Result<Choices, String> {
     // Keep both strings alive until the synchronous bridge returns.
     unsafe {
         let raw = match &args {
-            Some((key, path)) => ov_windows(key.as_ptr(), path.as_ptr()),
-            None => ov_windows(std::ptr::null(), std::ptr::null()),
+            Some((key, path)) => ov_windows(key.as_ptr(), path.as_ptr(), margins.as_ptr()),
+            None => ov_windows(std::ptr::null(), std::ptr::null(), std::ptr::null()),
         };
         if raw.is_null() {
             return Err("Window unavailable. Check Screen Recording permission.".into());
@@ -218,10 +239,11 @@ fn window_request(target: Option<(&str, &Path)>) -> Result<Choices, String> {
 }
 
 #[cfg(target_os = "windows")]
-fn window_request(target: Option<(&str, &Path)>) -> Result<Choices, String> {
+fn window_request(target: Option<(&str, &Path)>, margins: [u8; 4]) -> Result<Choices, String> {
     use std::os::windows::process::CommandExt;
     let mut cmd = std::process::Command::new("powershell.exe");
     cmd.creation_flags(0x08000000)
+        .env("OV_MARGINS", margins.map(|x| x.to_string()).join(","))
         .env_remove("OV_IMAGE")
         .env_remove("OV_TARGET");
     if let Some((key, path)) = target {
@@ -243,7 +265,7 @@ fn window_request(target: Option<(&str, &Path)>) -> Result<Choices, String> {
 }
 
 #[cfg(not(any(target_os = "macos", target_os = "windows")))]
-fn window_request(_: Option<(&str, &Path)>) -> Result<Choices, String> {
+fn window_request(_: Option<(&str, &Path)>, _: [u8; 4]) -> Result<Choices, String> {
     Err("Window capture unavailable".into())
 }
 
@@ -263,7 +285,7 @@ fn recording(app: &App, id: &str) -> Result<(), String> {
 #[tauri::command]
 pub async fn available_windows(app: tauri::AppHandle, id: String) -> Result<Choices, String> {
     recording(&app.state::<App>(), &id)?;
-    tauri::async_runtime::spawn_blocking(|| window_request(None))
+    tauri::async_runtime::spawn_blocking(|| window_request(None, [0; 4]))
         .await
         .map_err(|e| e.to_string())?
 }
@@ -398,13 +420,17 @@ pub async fn describe_frame(
 fn presenter(target: &str) -> Result<String, String> {
     use std::ffi::{c_char, CStr, CString};
     extern "C" {
-        fn ov_windows(selection: *const c_char, dest: *const c_char) -> *mut c_char;
+        fn ov_windows(
+            selection: *const c_char,
+            dest: *const c_char,
+            margins: *const u8,
+        ) -> *mut c_char;
         fn ov_release(text: *mut c_char);
     }
     let key = CString::new(target).map_err(|_| "Invalid selection")?;
     // A null destination requests an accessibility probe without capturing pixels.
     unsafe {
-        let ptr = ov_windows(key.as_ptr(), std::ptr::null());
+        let ptr = ov_windows(key.as_ptr(), std::ptr::null(), std::ptr::null());
         if ptr.is_null() {
             return Err("Select a visible Teams window and check Accessibility and Screen Recording permissions".into());
         }
@@ -604,4 +630,87 @@ fn tiny_changes_require_matching_nonempty_ocr() {
     save(&b, 6);
     assert!(!near_duplicate(&event, &b, "slide 1"));
     fs::remove_dir_all(dir).unwrap();
+}
+
+// Correct capitalization only. No frame can add a word, speaker or timestamp.
+pub fn apply_case(transcript: &str, screens: &str, assistant: &str) -> String {
+    use std::collections::HashMap;
+    let words = regex::Regex::new(r"\b[\p{L}\d]{3,48}\b").unwrap();
+    let turns = regex::Regex::new(r"^\[(\d+):(\d\d)\] [^:]+: ").unwrap();
+    let mut hints: HashMap<String, Vec<(Option<u64>, String)>> = HashMap::new();
+    let mut add = |text: &str, at: Option<u64>| {
+        for found in words.find_iter(text).take(500) {
+            let term = found.as_str();
+            if at.is_some() && !term.chars().skip(1).any(char::is_uppercase) {
+                continue;
+            }
+            if !term.chars().any(char::is_alphabetic) {
+                continue;
+            }
+            let entries = hints.entry(term.to_lowercase()).or_default();
+            if entries.len() < 4096 {
+                entries.push((at, term.to_owned()));
+            }
+        }
+    };
+    if let Ok(data) = serde_json::from_str::<Value>(assistant) {
+        if let Some(text) = data["glossary"].as_str() {
+            add(text, None);
+        }
+    }
+    if let Ok(frames) = serde_json::from_str::<Vec<Value>>(screens) {
+        for frame in frames.iter().take(4096) {
+            if frame["error"].is_null() && matches!(frame["type"].as_str(), None | Some("screen")) {
+                if let (Some(at), Some(text)) = (frame["at"].as_u64(), frame["text"].as_str()) {
+                    add(text, Some(at));
+                }
+            }
+        }
+    }
+    transcript
+        .split('\n')
+        .map(|line| {
+            let Some(m) = turns.captures(line) else {
+                return line.to_owned();
+            };
+            let Some(at) = m[1]
+                .parse::<u64>()
+                .ok()
+                .and_then(|n| n.checked_mul(60))
+                .and_then(|n| n.checked_add(m[2].parse().ok()?))
+            else {
+                return line.to_owned();
+            };
+            let start = m.get(0).unwrap().end();
+            let body = words.replace_all(&line[start..], |caps: &regex::Captures| {
+                let literal = &caps[0];
+                hints
+                    .get(&literal.to_lowercase())
+                    .and_then(|options| {
+                        options
+                            .iter()
+                            .filter(|(t, _)| t.is_none_or(|s| s <= at && at - s <= 90))
+                            .max_by_key(|(t, _)| t.unwrap_or(u64::MAX))
+                    })
+                    .map(|(_, word)| word.clone())
+                    .unwrap_or_else(|| literal.to_owned())
+            });
+            format!("{}{}", &line[..start], body)
+        })
+        .collect::<Vec<_>>()
+        .join("\n")
+}
+
+#[test]
+fn screen_terms_never_invent_speech() {
+    let frames =
+        r#"[{"at":10,"text":"OpenVoxis SQL secret"},{"at":15,"text":"NEW","error":"failed"}]"#;
+    let glossary = r#"{"glossary":"GitHub"}"#;
+    let text = "[00:01] mic: openvoxis\n[00:20] sql: openvoxis sql github new\n[02:00] mic: sql";
+    assert_eq!(
+        apply_case(text, frames, glossary),
+        "[00:01] mic: openvoxis\n[00:20] sql: OpenVoxis SQL GitHub new\n[02:00] mic: sql"
+    );
+    assert_eq!(apply_case("", frames, glossary), "");
+    assert_eq!(apply_case(text, "bad", "bad"), text);
 }

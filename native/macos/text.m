@@ -23,7 +23,7 @@ void ov_release(char *text) { free(text); }
 #import "share.h"
 
 // Called from the blocking pool, never from the AppKit event loop.
-char *ov_windows(const char *selection, const char *destination) {
+char *ov_windows(const char *selection, const char *destination, const uint8_t *margins) {
     @autoreleasepool {
         if (@available(macOS 14.0, *)) {
             NSString *target = selection ? [NSString stringWithUTF8String:selection] : nil;
@@ -52,11 +52,20 @@ char *ov_windows(const char *selection, const char *destination) {
                 config.width = w.frame.size.width * scale;
                 config.height = w.frame.size.height * scale;
                 config.showsCursor = NO;
+                if (!margins) return NULL;
+                const int left=margins[0], top=margins[1], right=margins[2], bottom=margins[3];
                 __block NSData *png = nil;
                 [SCScreenshotManager captureImageWithFilter:filter configuration:config completionHandler:^(CGImageRef image, NSError *error) {
                     if (image && !error) {
-                        NSBitmapImageRep *bitmap = [[NSBitmapImageRep alloc] initWithCGImage:image];
-                        png = [bitmap representationUsingType:NSBitmapImageFileTypePNG properties:@{}];
+                        const size_t w=CGImageGetWidth(image), h=CGImageGetHeight(image);
+                        CGRect bounds=CGRectMake((w*left+99)/100,(h*top+99)/100,
+                            w*(100-right)/100-(w*left+99)/100,h*(100-bottom)/100-(h*top+99)/100);
+                        CGImageRef cut=CGImageCreateWithImageInRect(image,bounds);
+                        if (cut) {
+                            NSBitmapImageRep *bitmap = [[NSBitmapImageRep alloc] initWithCGImage:cut];
+                            png = [bitmap representationUsingType:NSBitmapImageFileTypePNG properties:@{}];
+                            CGImageRelease(cut);
+                        }
                     }
                     dispatch_semaphore_signal(done);
                 }];

@@ -8,6 +8,12 @@ from collections import Counter
 import os
 
 
+def progress(stage, track="", position=0, total=0):
+    if os.getenv("OPENVOXIS_PROGRESS") == "1":
+        print("OV_PROGRESS " + json.dumps(dict(stage=stage, track=track, position=int(position),
+                                                  total=int(total))), file=sys.stderr, flush=True)
+
+
 def language_for(model, path, fixed):
     if not model.model.is_multilingual:
         if fixed not in (None, "en"):
@@ -59,6 +65,7 @@ def transcript(model, paths, voices=None, heard=None, detect=False, durations=No
     for path in paths:
         language = os.getenv("OPENVOXIS_LANGUAGE") or None
         if detect:
+            progress("language", path.stem)
             before = perf_counter()
             language = language_for(model, path, language)
             durations["language"] = durations.get("language", 0) + perf_counter() - before
@@ -66,10 +73,16 @@ def transcript(model, paths, voices=None, heard=None, detect=False, durations=No
                 continue
         voice_seconds = 0.0
         started = perf_counter()
-        segments, _ = model.transcribe(str(path), language=language, vad_filter=True,
+        progress("decode", path.stem)
+        segments, info = model.transcribe(str(path), language=language, vad_filter=True,
             vad_parameters={"min_silence_duration_ms": int(os.getenv("OPENVOXIS_SILENCE", "2000"))},
                                        condition_on_previous_text=False)
+        last = -1
         for segment in segments:
+            second = int(getattr(segment, "end", 0))
+            if second > last:
+                progress("voices" if voices else "decode", path.stem, second, getattr(info, "duration", 0))
+                last = second
             if segment.text.strip():
                 if heard is not None:
                     heard.add(path.stem)
@@ -88,6 +101,7 @@ def transcript(model, paths, voices=None, heard=None, detect=False, durations=No
 
 
 if __name__ == "__main__":
+    progress("models")
     from faster_whisper import WhisperModel
 
     model_path = Path(sys.argv[1])
@@ -101,6 +115,7 @@ if __name__ == "__main__":
     durations = {"models": perf_counter() - boot}
     heard = set()
     text = transcript(engine, [Path(p) for p in sys.argv[2:]], voices, heard, detect=True, durations=durations)
+    progress("merge")
     if os.getenv("OPENVOXIS_STRUCTURED"):
         text = json.dumps({"text": text, "durations": durations, "complete": len(heard) == len(sys.argv[2:]), "profiles": voices.new if voices else {},
                            "examples": voices.examples if voices else {}})

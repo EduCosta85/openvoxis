@@ -76,6 +76,23 @@ pub fn resolve(root: &Path, live: bool) -> Result<PathBuf, String> {
     }
 }
 
+pub fn invalid_saved(root: &Path) -> Option<String> {
+    let mut errors = Vec::new();
+    for live in [false, true] {
+        let file = preference(root, live);
+        match std::fs::symlink_metadata(&file) {
+            Err(e) if e.kind() == std::io::ErrorKind::NotFound => continue,
+            Ok(m) if m.is_file() && m.len() <= 32768 => {
+                if let Err(e) = resolve(root, live) {
+                    errors.push(format!("{} — {e}", file.display()));
+                }
+            }
+            _ => errors.push(format!("Invalid preference file {}", file.display())),
+        }
+    }
+    (!errors.is_empty()).then(|| errors.join("\n"))
+}
+
 pub fn selected(root: &Path) -> Result<PathBuf, String> {
     resolve(root, false)
 }
@@ -158,14 +175,19 @@ pub async fn configure_model(
 fn incomplete_model_does_not_replace_runtime() {
     let dir = std::env::temp_dir().join(uuid::Uuid::new_v4().to_string());
     std::fs::create_dir(&dir).unwrap();
+    assert!(invalid_saved(&dir).is_none());
     std::fs::write(dir.join("whisper-path"), dir.to_str().unwrap()).unwrap();
     for name in ["model.bin", "config.json", "tokenizer.json"] {
         assert!(selected(&dir).is_err());
+        assert!(invalid_saved(&dir).unwrap().contains("whisper-path"));
         std::fs::write(dir.join(name), [1]).unwrap();
     }
     assert_eq!(selected(&dir).unwrap(), dir);
     assert_eq!(resolve(&dir, true).unwrap(), dir);
+    assert!(invalid_saved(&dir).is_none());
     std::fs::write(preference(&dir, true), [255]).unwrap();
+    assert!(invalid_saved(&dir).unwrap().contains("whisper-live-path"));
+    assert_eq!(std::fs::read(preference(&dir, true)).unwrap(), [255]);
     assert!(resolve(&dir, true)
         .unwrap_err()
         .contains("whisper-live-path"));

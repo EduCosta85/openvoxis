@@ -96,7 +96,7 @@ fn detect() -> Result<bool, String> {
 }
 
 #[tauri::command]
-pub async fn report(content: String) -> Result<bool, String> {
+pub async fn report(content: String, open: Option<bool>) -> Result<bool, String> {
     let Some(file) = rfd::AsyncFileDialog::new()
         .set_file_name("meeting.html")
         .add_filter("HTML", &["html"])
@@ -105,10 +105,31 @@ pub async fn report(content: String) -> Result<bool, String> {
     else {
         return Ok(false);
     };
+    if !file
+        .path()
+        .extension()
+        .and_then(|s| s.to_str())
+        .is_some_and(|s| s.eq_ignore_ascii_case("html"))
+        || file.path().is_symlink()
+    {
+        return Err("Choose a regular .html file".into());
+    }
     let html=format!("<!doctype html><meta charset=utf-8><title>OpenVoxis</title><style>body{{max-width:760px;margin:3em auto;font:17px/1.6 system-ui}}pre{{font:inherit;white-space:pre-wrap;overflow-wrap:anywhere}}</style><h1>OpenVoxis</h1><pre>{}</pre>",escape(&content));
     file.write(html.as_bytes())
         .await
         .map_err(|e| e.to_string())?;
+    if open == Some(true) {
+        #[cfg(target_os = "macos")]
+        let program = "/usr/bin/open";
+        #[cfg(target_os = "windows")]
+        let program = "explorer.exe";
+        #[cfg(not(any(target_os = "macos", target_os = "windows")))]
+        let program = "xdg-open";
+        std::process::Command::new(program)
+            .arg(file.path())
+            .spawn()
+            .map_err(|e| e.to_string())?;
+    }
     Ok(true)
 }
 fn escape(value: &str) -> String {
@@ -298,4 +319,42 @@ pub fn show_library(app: tauri::AppHandle) -> Result<(), String> {
     main.show().map_err(err_panel)?;
     main.unminimize().map_err(err_panel)?;
     main.set_focus().map_err(err_panel)
+}
+
+pub fn prepare(plan: &serde_json::Value, automatic: bool) -> serde_json::Value {
+    let text = |key: &str, limit| {
+        plan[key]
+            .as_str()
+            .unwrap_or_default()
+            .chars()
+            .take(limit)
+            .collect::<String>()
+    };
+    let mut saved = serde_json::json!({
+        "agenda":text("agenda",12000),"glossary":text("glossary",2000),
+        "minutes":plan["minutes"].as_u64().unwrap_or(0).min(1440),
+        "items":[],"chat":[],"covered":[]
+    });
+    let model = text("model", 256);
+    if automatic
+        && plan["automatic"] == true
+        && !model.trim().is_empty()
+        && !model.to_lowercase().contains("cloud")
+    {
+        saved["background"] = true.into();
+        saved["reviewModel"] = model.trim().into();
+    }
+    saved
+}
+
+#[test]
+fn plan_requires_consent_and_preserves_manual_mode() {
+    let mut plan = serde_json::json!({"agenda":"Dates","minutes":30,"model":"local"});
+    assert!(prepare(&plan, true)["reviewModel"].is_null());
+    plan["automatic"] = true.into();
+    assert_eq!(prepare(&plan, true)["reviewModel"], "local");
+    assert!(prepare(&plan, false)["background"].is_null());
+    assert_eq!(prepare(&plan, false)["agenda"], "Dates");
+    plan["model"] = "remote:cloud".into();
+    assert!(prepare(&plan, true)["reviewModel"].is_null());
 }

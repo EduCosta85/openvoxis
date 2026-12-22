@@ -1,3 +1,4 @@
+import {figureCandidate} from "./timeline";
 import {invoke,convertFileSrc} from "@tauri-apps/api/core";
 import {useState,useEffect,useRef} from "react";
 
@@ -7,6 +8,10 @@ export function Screens({id,at,pt,jump,live,onFrames}:{onFrames?:(frames:Frame[]
  const [busy,setBusy]=useState(false);
  const [clear,setClear]=useState(false);
  const [error,setError]=useState("");
+ const [margins,setMargins]=useState([0,0,0,0]);
+ const [autoVision,setAutoVision]=useState(false);
+ const describing=useRef(false);
+ const [visionState,setVisionState]=useState("");
  const [vision,setVision]=useState(localStorage.getItem("vision-model")||"");
  async function describe(expected:string){
    setBusy(true);setError("");
@@ -36,6 +41,8 @@ export function Screens({id,at,pt,jump,live,onFrames}:{onFrames?:(frames:Frame[]
    if(!live||!watch||!selected)return;
    let stopped=false;
    let previous="";
+   let autoFailed=false;
+   setVisionState("");
    setPresenter("");
    let timer:ReturnType<typeof setTimeout>;
    async function sample(){
@@ -48,8 +55,18 @@ export function Screens({id,at,pt,jump,live,onFrames}:{onFrames?:(frames:Frame[]
          if(stopped)return;
          previous=who;setPresenter(who);
        }
-       if(!teamsOnly||who)await invoke("add_screen",{id,at:Math.floor(time.current),target:selected,capture:false,similar});
-       await refresh();
+       const expected=(!teamsOnly||who)?await invoke<string|null>("add_screen",{id,at:Math.floor(time.current),target:selected,capture:false,similar,margins}):null;
+       if(stopped)return;
+       const frames=await refresh();
+       if(!stopped&&!autoFailed&&autoVision&&vision.trim()&&expected&&!describing.current&&figureCandidate(frames.find(f=>f.path===expected))){
+         describing.current=true;
+         setVisionState(label("Descrevendo figura localmente","Describing figure locally"));
+         void invoke("describe_frame",{id,expected,model:vision.trim(),pt}).then(async()=>{
+           if(!stopped){await refresh();setVisionState("")}
+         }).catch(e=>{
+           if(!stopped){setVisionState(String(e));autoFailed=true}
+         }).finally(()=>{describing.current=false});
+       }
        if(!stopped)timer=setTimeout(sample,5000);
      }catch(e){
        if(!stopped){setWatch(false);setError(String(e))}
@@ -60,7 +77,7 @@ export function Screens({id,at,pt,jump,live,onFrames}:{onFrames?:(frames:Frame[]
      stopped=true;clearTimeout(timer);
      if(teamsOnly)void invoke("share_event",{id,name:""}).then(refresh).catch(()=>{});
    };
- },[id,watch,selected,live,teamsOnly,similar]);
+ },[id,watch,selected,live,teamsOnly,similar,margins,autoVision,vision]);
  const mac=/Mac/.test(navigator.platform);
  async function refresh(){
    const raw=await invoke<string>("extra",{id,key:"screens"});
@@ -68,6 +85,7 @@ export function Screens({id,at,pt,jump,live,onFrames}:{onFrames?:(frames:Frame[]
    const valid=frames.filter(f=>f&&typeof f.text==="string"&&Number.isFinite(f.at)&&f.at>=0);
    setImages(valid);
    onFrames?.(valid);
+   return valid;
  }
  useEffect(()=>{void refresh().catch(e=>setError(String(e)))},[id]);
  async function action(mode:"capture"|"choose"|"delete"){
@@ -94,10 +112,21 @@ export function Screens({id,at,pt,jump,live,onFrames}:{onFrames?:(frames:Frame[]
           <option value="">{label("Selecione uma janela","Choose a window")}</option>
           {choices.map(([key,title])=><option key={key} value={key}>{title}</option>)}
         </select>
-        <p>{label("Salva a janela inteira com OCR, inclusive mensagens e mudanças de conteúdo, até parar ou encerrar a gravação.","Saves the whole window with OCR, including messages and content changes, until snapshots or recording stop.")}</p>
+        <details>
+          <summary>{label("Recortar bordas da janela (%)","Crop window edges (%)")} · {margins.join(" / ")}</summary>
+          <div className="filters">{(pt?["Esquerda","Topo","Direita","Base"]:["Left","Top","Right","Bottom"]).map((name,i)=>
+            <label key={i}>{name}<input type="number" min={0} max={90-margins[(i+2)%4]!} value={margins[i]} onChange={e=>setMargins(margins.map((n,j)=>j===i?Math.max(0,Math.min(90-margins[(i+2)%4]!,Math.floor(Number(e.target.value)))):n))}/></label>)}</div>
+          <div style={{position:"relative",height:110,maxWidth:280,background:"#8884",border:"1px solid currentColor"}}>
+            <div style={{position:"absolute",inset:[1,2,3,0].map(i=>margins[i]+"%").join(" "),border:"2px solid #13876f",background:"#13876f33"}}/>
+          </div>
+          <button onClick={()=>setMargins([0,0,0,0])}>{label("Restaurar janela inteira","Reset to full window")}</button>
+        </details>
+        <label><input type="checkbox" checked={autoVision} onChange={e=>setAutoVision(e.target.checked)}/>{label("Descrever possíveis figuras automaticamente no Ollama local","Automatically describe possible figures with local Ollama")}</label>
+        {autoVision&&<label>{label("Modelo visual local","Local vision model")}<input value={vision} onChange={e=>setVision(e.target.value)}/></label>}
+        <p>{label("Salva a área selecionada da janela com OCR, inclusive mensagens e mudanças de conteúdo, até parar ou encerrar a gravação.","Saves the selected window area with OCR, including messages and content changes, until snapshots or recording stop.")}</p>
         <label><input type="checkbox" checked={similar} onChange={e=>setSimilar(e.target.checked)}/>{label("Ignorar pequenas mudanças visuais quando o texto reconhecido for igual (pode omitir detalhes)","Skip small visual changes with identical recognized text (may omit details)")}</label>
         <label><input type="checkbox" checked={teamsOnly} onChange={e=>setTeamsOnly(e.target.checked)}/>{label("Somente quando detectar compartilhamento na janela do Teams (experimental)","Only when sharing is detected in the selected Teams window (experimental)")}</label>
-        <button disabled={!selected} onClick={()=>{setClear(false);setWatch(true)}}>{label("Capturar a cada 5 segundos","Capture every 5 seconds")}</button>
+        <button disabled={!selected||(autoVision&&!vision.trim())} onClick={()=>{setClear(false);setWatch(true)}}>{label("Capturar a cada 5 segundos","Capture every 5 seconds")}</button>
       </>}
     </>}
     {mac&&<button onClick={()=>action("capture")}>{pt?"Selecionar região":"Select region"}</button>}
@@ -106,8 +135,8 @@ export function Screens({id,at,pt,jump,live,onFrames}:{onFrames?:(frames:Frame[]
      {clear?pt?"Confirmar e manter o texto":"Confirm and keep text":pt?"Apagar imagens":"Remove images"}
     </button>}
    </fieldset>
-   <p role="status">{busy?"…":""}</p>
-   {images.some(f=>f.path)&&<label>{label("Modelo visual local do Ollama","Local Ollama vision model")}
+   <p role="status">{busy?label("Processando imagem e texto…","Processing image and text…"):watch?visionState:""}</p>
+   {!watch&&images.some(f=>f.path)&&<label>{label("Modelo visual local do Ollama","Local Ollama vision model")}
      <input value={vision} onChange={e=>setVision(e.target.value)}/></label>}
    {images.map((frame,i)=><div key={i}>
      <ScreenCard frame={frame} pt={pt} jump={jump}/>

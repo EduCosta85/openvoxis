@@ -20,7 +20,8 @@ export function SpeechSettings({pt,disabled}:{pt:boolean;disabled:boolean}){
       </label>
       <p>{label("Valores menores podem unir pessoas diferentes. Valores maiores podem criar perfis repetidos.","Lower values may merge different people. Higher values may create duplicate profiles.")}</p>
       <label><input type="checkbox" checked={options.echo} onChange={e=>save("filter-echo",String(e.target.checked))}/>{label("Remover frases duplicadas simultâneas do microfone","Remove simultaneous duplicate microphone phrases")}</label>
-      <button onClick={()=>{for(const k of ["live-voices","filter-echo","voice-minimum","vad-ms"])localStorage.removeItem(k);setOptions(speechOptions())}}>{label("Restaurar padrões","Restore defaults")}</button>
+      <label><input type="checkbox" checked={options.screenCase} onChange={e=>save("screen-case",String(e.target.checked))}/>{label("Ajustar maiúsculas e minúsculas na transcrição final usando o glossário e o texto das telas recentes","Match final transcript capitalization to the glossary and recent screen text")}</label>
+      <button onClick={()=>{for(const k of ["screen-case","live-voices","filter-echo","voice-minimum","vad-ms"])localStorage.removeItem(k);setOptions(speechOptions())}}>{label("Restaurar padrões","Restore defaults")}</button>
     </fieldset>
   </details>
 }

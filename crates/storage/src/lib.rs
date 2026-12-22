@@ -243,6 +243,11 @@ impl Store {
             .execute("INSERT OR IGNORE INTO queue(id) VALUES(?1)", [id])?;
         Ok(())
     }
+    pub fn undo_attempt(&self, id: &str) -> Result<()> {
+        self.0
+            .execute("UPDATE queue SET tries=max(0,tries-1) WHERE id=?1", [id])?;
+        Ok(())
+    }
     pub fn attempt(&self, id: &str) -> Result<()> {
         self.0
             .execute("UPDATE queue SET tries=tries+1 WHERE id=?1", [id])?;
@@ -277,6 +282,9 @@ fn queue_attempts_and_cascade() {
     assert!(db.queue_state().unwrap().is_empty());
     db.stop(id, 1).unwrap();
     assert_eq!(db.queue_state().unwrap(), vec![(id.clone(), 3)]);
+    db.undo_attempt(id).unwrap();
+    assert_eq!(db.queue_state().unwrap(), vec![(id.clone(), 2)]);
+    assert_eq!(db.pending().unwrap(), vec![id.clone()]);
     db.delete(id).unwrap();
     assert!(db.queue_state().unwrap().is_empty());
     assert_eq!(db.get(id, "chat").unwrap(), "");

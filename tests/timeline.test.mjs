@@ -58,3 +58,31 @@ test("formatting keeps timestamps and restores inline selections",()=>{
   assert.equal(task.value,"[00:14] - [ ] review\n- [ ] next");
   assert.equal(formatNotes(task.value,task.start,task.end,"task").value,notes);
 });
+
+import {groupTurns} from "../apps/desktop/src/features/recording/timeline.ts";
+test("turns respect intervening notes, pauses, changes of speaker and size",()=>{
+ const rows=timeline("[00:00] A: one\n[00:02] A: two\n[00:05] A: three\n[00:07] A: four\n[00:40] A: five\n[00:41] B: six","[00:04] note",[]);
+ const turns=groupTurns(rows,3);
+ assert.deepEqual(turns.map(t=>t.first),[0,2,3,5,6]);
+ assert.deepEqual(turns.flatMap(t=>t.parts),rows);
+ assert.equal(groupTurns(rows,1).length,rows.length);
+});
+
+import {agendaCards,remainingMinutes} from "../apps/desktop/src/features/recording/agenda.ts";
+test("agenda skips blanks and duplicates and uses the recording clock",()=>{
+ assert.deepEqual(agendaCards(" Budget\r\n\nBudget\nDates "),["Budget","Dates"]);
+ assert.equal(remainingMinutes(30,1499),6);
+ assert.equal(remainingMinutes(30,1500),5);
+ assert.equal(remainingMinutes(30,1801),0);
+ assert.equal(remainingMinutes(0,100),undefined);
+});
+
+import {figureCandidate} from "../apps/desktop/src/features/recording/timeline.ts";
+test("vision selection ignores OCR errors and already described images",()=>{
+ const frame={at:4,path:"screen.png",text:"meeting minutes ".repeat(12)};
+ assert.equal(figureCandidate(frame),false);
+ assert.equal(figureCandidate({...frame,text:"Gráfico "+frame.text}),true);
+ assert.equal(figureCandidate({...frame,text:"",error:"failed"}),false);
+ assert.equal(figureCandidate({...frame,text:"",description:"diagram"}),false);
+ assert.equal(figureCandidate({...frame,text:""}),true);
+});

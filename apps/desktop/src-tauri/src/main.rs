@@ -58,9 +58,15 @@ fn sessions(
                         };
                         db.put(&session.id, "expected_tracks", expected)
                             .map_err(|e| e.to_string())?;
-                        let automatic = !options
-                            .as_ref()
-                            .is_some_and(|o| o["manualTranscription"] == true);
+                        let automatic = app.3.parent().and_then(models::invalid_saved).is_none()
+                            && !options
+                                .as_ref()
+                                .is_some_and(|o| o["manualTranscription"] == true);
+                        if let Some(plan) = options.as_ref().and_then(|o| o.get("plan")) {
+                            let saved = meeting::prepare(plan, automatic);
+                            db.put(&session.id, "assistant", &saved.to_string())
+                                .map_err(|e| e.to_string())?;
+                        }
                         if automatic {
                             db.enqueue(&session.id).map_err(|e| e.to_string())?;
                         }
@@ -315,10 +321,14 @@ fn edit(
 #[tauri::command]
 async fn transcribe(
     app: State<'_, App>,
+    key: String,
+    updates: tauri::ipc::Channel<serde_json::Value>,
     id: String,
     options: Option<serde_json::Value>,
 ) -> Result<String, String> {
     let _lease = jobs::Transcription::acquire()?;
+    let worker_job = jobs::Job::register(Some(&key))?;
+    let use_case = options.as_ref().is_some_and(|o| o["screenCase"] == true);
     let paths = tracks(app.clone(), id.clone());
     let (language, covered) = {
         let db = app.0.lock().map_err(|_| "Storage unavailable")?;
@@ -350,69 +360,91 @@ async fn transcribe(
         .map_err(|e| e.to_string())?;
     let managed = app.3.parent().is_some_and(models::managed);
     let cache = app.3.parent().unwrap().join("voice-models");
-    let result: serde_json::Value = tauri::async_runtime::spawn_blocking(move || {
-        use std::io::Write;
-        let mut profiles = serde_json::Map::new();
-        for (key, _, pair) in bank {
-            profiles.insert(key, serde_json::from_str(&pair).map_err(|e| e.to_string())?);
-        }
-        let mut cmd = std::process::Command::new(python);
-        speech_settings(&mut cmd, &options.unwrap_or_default());
-        if managed {
-            cmd.env_remove("OPENVOXIS_VOICES");
-        }
-        let voices =
-            !managed && std::env::var_os("OPENVOXIS_VOICES").is_some_and(|v| !v.is_empty());
-        if voices {
-            cmd.stdin(std::process::Stdio::piped());
-        }
-        let mut child = cmd
-            .env("OPENVOXIS_VOICE_CACHE", cache)
-            .env("OPENVOXIS_STRUCTURED", "1")
-            .stdout(std::process::Stdio::piped())
-            .stderr(std::process::Stdio::piped())
-            .env("HF_HUB_OFFLINE", "1")
-            .env("OPENVOXIS_LANGUAGE", language)
-            .args([
-                "-I",
-                "-c",
-                concat!(
-                    include_str!("../../../../workers/speakers/identify.py"),
-                    "\n",
-                    include_str!("../../../../workers/transcription/echo.py"),
-                    "\n",
-                    include_str!("../../../../workers/transcription/transcribe.py")
-                ),
-            ])
-            .arg(model)
-            .args(paths)
-            .spawn()
-            .map_err(|e| e.to_string())?;
-        if let Some(mut input) = child.stdin.take() {
-            if let Err(e) =
-                input.write_all(serde_json::Value::Object(profiles).to_string().as_bytes())
-            {
-                let _ = child.kill();
-                let _ = child.wait();
-                return Err(e.to_string());
+    let result: Result<serde_json::Value, String> =
+        tauri::async_runtime::spawn_blocking(move || {
+            use std::io::Write;
+            let mut profiles = serde_json::Map::new();
+            for (key, _, pair) in bank {
+                profiles.insert(key, serde_json::from_str(&pair).map_err(|e| e.to_string())?);
             }
-        }
-        let output = child.wait_with_output().map_err(|e| e.to_string())?;
-        if !output.status.success() {
-            return Err(String::from_utf8_lossy(&output.stderr)
-                .lines()
-                .last()
-                .unwrap_or("Transcription failed")
-                .to_string());
-        }
-        serde_json::from_slice(&output.stdout).map_err(|e| e.to_string())
-    })
-    .await
-    .map_err(|e| e.to_string())??;
+            let mut cmd = std::process::Command::new(python);
+            speech_settings(&mut cmd, &options.unwrap_or_default());
+            if managed {
+                cmd.env_remove("OPENVOXIS_VOICES");
+            }
+            let voices =
+                !managed && std::env::var_os("OPENVOXIS_VOICES").is_some_and(|v| !v.is_empty());
+            if voices {
+                cmd.stdin(std::process::Stdio::piped());
+            }
+            let mut child = cmd
+                .env("OPENVOXIS_VOICE_CACHE", cache)
+                .env("OPENVOXIS_STRUCTURED", "1")
+                .env("OPENVOXIS_PROGRESS", "1")
+                .stdout(std::process::Stdio::piped())
+                .stderr(std::process::Stdio::piped())
+                .env("HF_HUB_OFFLINE", "1")
+                .env("OPENVOXIS_LANGUAGE", language)
+                .args([
+                    "-I",
+                    "-c",
+                    concat!(
+                        include_str!("../../../../workers/speakers/identify.py"),
+                        "\n",
+                        include_str!("../../../../workers/transcription/echo.py"),
+                        "\n",
+                        include_str!("../../../../workers/transcription/transcribe.py")
+                    ),
+                ])
+                .arg(model)
+                .args(paths)
+                .spawn()
+                .map_err(|e| e.to_string())?;
+            if let Some(mut input) = child.stdin.take() {
+                if let Err(e) =
+                    input.write_all(serde_json::Value::Object(profiles).to_string().as_bytes())
+                {
+                    let _ = child.kill();
+                    let _ = child.wait();
+                    return Err(e.to_string());
+                }
+            }
+            let output = worker_job.speech(child, updates)?;
+            if !output.status.success() {
+                return Err(String::from_utf8_lossy(&output.stderr)
+                    .lines()
+                    .last()
+                    .unwrap_or("Transcription failed")
+                    .to_string());
+            }
+            serde_json::from_slice(&output.stdout).map_err(|e| e.to_string())
+        })
+        .await
+        .map_err(|e| e.to_string())?;
+    if result.as_ref().is_err_and(|e| e == "Cancelled") {
+        app.0
+            .lock()
+            .map_err(|_| "Storage unavailable")?
+            .undo_attempt(&id)
+            .map_err(|e| e.to_string())?;
+    }
+    let result = result?;
     let text = result["text"]
         .as_str()
         .ok_or("Missing transcript")?
         .to_owned();
+    let text = if use_case {
+        let (screens, assistant) = {
+            let db = app.0.lock().map_err(|_| "Storage unavailable")?;
+            (
+                db.get(&id, "screens").unwrap_or_default(),
+                db.get(&id, "assistant").unwrap_or_default(),
+            )
+        };
+        screen::apply_case(&text, &screens, &assistant)
+    } else {
+        text
+    };
     let pairs = result["profiles"]
         .as_object()
         .ok_or("Invalid profiles")?
@@ -678,7 +710,7 @@ fn diagnostics(app: State<App>) -> serde_json::Value {
         .parent()
         .ok_or_else(|| "Missing data directory".to_string())
         .and_then(|p| models::resolve(p, true));
-    serde_json::json!({"liveModel":live_model.as_ref().ok(),"liveError":live_model.as_ref().err(),"platform":std::env::consts::OS,"queue":pending,"worker":runtime(&app.3).err(),"model":app.3.parent().and_then(|p|models::selected(p).ok()),"ffmpeg":ffmpeg,"voices":voices})
+    serde_json::json!({"preferenceError":app.3.parent().and_then(models::invalid_saved),"liveModel":live_model.as_ref().ok(),"liveError":live_model.as_ref().err(),"platform":std::env::consts::OS,"queue":pending,"worker":runtime(&app.3).err(),"model":app.3.parent().and_then(|p|models::selected(p).ok()),"ffmpeg":ffmpeg,"voices":voices})
 }
 
 #[tauri::command]

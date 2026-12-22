@@ -80,3 +80,19 @@ No assistente, selecione documentos locais e marque a opção de usá-los na col
 Selecione o microfone ou o áudio do sistema e marque **Gravar sem transcrição automática** antes de iniciar. A preferência fica salva. Novas gravações deixam de iniciar o texto ao vivo e de entrar na fila de transcrição, inclusive após recuperação de uma interrupção. Para processar depois, abra os detalhes e escolha **Transcrever localmente**. Isso não cancela tarefas anteriores nem altera as opções de captura de tela.
 
 No macOS, fechar a janela em tela cheia sai da tela cheia. Fora dela, fechar oculta a janela e mantém a gravação. Clique no Dock para reabrir. Para encerrar o aplicativo, use ⌘Q. No Windows, fechar durante a captura minimiza a janela.
+
+### Preparar, acompanhar e encerrar
+
+Selecione uma fonte de áudio e abra **Preparar reunião**. Preencha um assunto por linha, glossário e duração em minutos. Para coleta automática, ative o texto ao vivo, marque a opção do Ollama e informe um modelo local instalado. A gravação continua sem o assistente se o modelo estiver ausente. A seleção vale para a reunião atual. Nos últimos cinco minutos, o painel sinaliza assuntos e itens em aberto. A duração não interrompe a gravação. Marque os assuntos tratados, filtre pendências e escolha se deseja abrir o relatório HTML depois de salvar.
+
+Na linha do tempo, escolha até 1, 3, 6 ou 10 falas por bloco. Uma nova pessoa, pausa superior a 20 segundos, bloco com mais de 90 segundos, tela ou nota divide o bloco. A busca conserva o contexto da fala encontrada. Cada frase mantém seu próprio botão de reprodução.
+
+A transcrição final indica a etapa e, quando disponível, a posição do último trecho por trilha. Interromper uma transcrição da fila pausa a fila e devolve a tentativa. Um arquivo de preferência do Whisper inválido suspende o processamento automático de novas gravações. Confira o caminho indicado, escolha outro modelo em Diagnóstico local e tente novamente. O modo manual conserva as trilhas para processamento posterior.
+
+### Recorte e leitura visual
+
+Antes de iniciar as capturas periódicas, ajuste as quatro bordas em porcentagem da janela. A caixa representa a área que será mantida. A janela inteira é capturada em memória e apenas a região selecionada é gravada em PNG e entregue ao OCR. Se a janela mudar de tamanho ou o conteúdo se deslocar, confira novamente o enquadramento. O recorte não garante anonimização.
+
+A descrição automática opcional usa um modelo visual local do Ollama. Ela considera apenas imagens novas, com pouco texto, termos de gráficos ou várias porcentagens. Enquanto uma descrição está em andamento, outras capturas continuam, sem acumular pedidos. Uma falha suspende novas descrições automáticas até reiniciar as capturas. É possível solicitar uma descrição manual depois.
+
+Em Diagnóstico local, o ajuste opcional de maiúsculas e minúsculas considera o glossário e siglas ou nomes com capitalização interna reconhecidos nos 90 segundos anteriores. A opção só altera a grafia de palavras já transcritas.

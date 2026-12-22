@@ -42,12 +42,39 @@ impl Job {
         Ok(())
     }
     pub fn wait(&self, mut child: Child) -> Result<Output, String> {
+        let stderr = drain(child.stderr.take().unwrap());
+        self.collect(child, stderr, true)
+    }
+    pub fn speech(
+        &self,
+        mut child: Child,
+        updates: tauri::ipc::Channel<serde_json::Value>,
+    ) -> Result<Output, String> {
+        let pipe = child.stderr.take().unwrap();
+        let stderr = std::thread::spawn(move || {
+            progress_lines(pipe, |value| {
+                let _ = updates.send(value);
+            })
+        });
+        self.collect(child, stderr, false)
+    }
+    fn collect(
+        &self,
+        mut child: Child,
+        stderr: std::thread::JoinHandle<Result<Vec<u8>, String>>,
+        deadline: bool,
+    ) -> Result<Output, String> {
         // Drain both pipes while keeping ownership of the process for cancellation.
         let stdout = drain(child.stdout.take().unwrap());
-        let stderr = drain(child.stderr.take().unwrap());
+
         let result = loop {
-            if let Err(e) = self.check() {
-                break Err(e);
+            if self.cancelled.load(Ordering::Relaxed) {
+                break Err("Cancelled".to_string());
+            }
+            if deadline {
+                if let Err(e) = self.check() {
+                    break Err(e);
+                }
             }
             match child.try_wait() {
                 Ok(None) => std::thread::sleep(Duration::from_millis(75)),
@@ -147,4 +174,42 @@ fn one_final_worker_at_a_time() {
     assert!(Transcription::acquire().is_err());
     drop(first);
     assert!(Transcription::acquire().is_ok());
+}
+
+fn progress_lines(
+    pipe: impl Read,
+    mut send: impl FnMut(serde_json::Value),
+) -> Result<Vec<u8>, String> {
+    use std::io::BufRead;
+    let mut last = vec![];
+    for raw in std::io::BufReader::new(pipe).split(b'\n') {
+        let line = raw.map_err(|e| e.to_string())?;
+        if let Some(value) = line
+            .strip_prefix(b"OV_PROGRESS ")
+            .and_then(|v| serde_json::from_slice::<serde_json::Value>(v).ok())
+        {
+            if matches!(
+                value["stage"].as_str(),
+                Some("models" | "language" | "decode" | "voices" | "merge")
+            ) {
+                send(value);
+                continue;
+            }
+        }
+        if !line.is_empty() {
+            last = line;
+        }
+    }
+    Ok(last)
+}
+#[test]
+fn speech_events_are_separate_from_errors() {
+    let mut events = vec![];
+    let err = progress_lines(
+        &b"warning\nOV_PROGRESS {\"stage\":\"decode\"}\nfailed\n"[..],
+        |v| events.push(v),
+    )
+    .unwrap();
+    assert_eq!(events.len(), 1);
+    assert_eq!(err, b"failed");
 }

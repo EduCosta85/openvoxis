@@ -1,3 +1,5 @@
+import {useSpeechProgress} from "./SpeechProgress";
+import {groupTurns} from "./timeline";
 import {NoteTools} from "./NoteTools";
 import {Metadata} from "./Metadata";
 import {SpeechSettings} from "./SpeechSettings";
@@ -11,7 +13,7 @@ import {Voices,voices,showNames,type Profiles} from "./Voices";
 import {Assistant} from "./Assistant";
 import {invoke,convertFileSrc} from "@tauri-apps/api/core";
 import {useEffect, useState, useRef, useMemo} from "react";
-import {sessions, speechOptions, type Session} from "../../ipc/sessions";
+import {sessions, type Session} from "../../ipc/sessions";
 import {messages} from "../../locales";
 
 function duration(ms: number) {
@@ -26,6 +28,7 @@ export function Simulator() {
   );
   const t = messages[lang];
   const pt = lang === "pt-BR";
+  const [plan,setPlan]=useState({agenda:"",glossary:"",minutes:0,automatic:false});
   const [manual,setManual]=useState(()=>localStorage.getItem("manual-transcription")==="true");
   const [live,setLive]=useState(true);
   const [language,setLanguage]=useState("");
@@ -49,8 +52,16 @@ export function Simulator() {
   const [metrics,setMetrics]=useState(false);
   const [zone,setZone]=useState(localStorage.getItem("zone")||"");
   const zones=Intl.supportedValuesOf("timeZone");
-  const [checks,setChecks]=useState<{platform:string;queue:number;model?:string;liveModel?:string;liveError?:string;worker?:string;ffmpeg:boolean;voices:boolean|null}>();
-  function check(){void invoke<NonNullable<typeof checks>>("diagnostics").then(setChecks).catch(e=>setWarning(String(e)))}
+  const [checks,setChecks]=useState<{preferenceError?:string;platform:string;queue:number;model?:string;liveModel?:string;liveError?:string;worker?:string;ffmpeg:boolean;voices:boolean|null}>();
+  const blocked=useRef(true);
+  async function check(){
+    try{
+      const result=await invoke<NonNullable<typeof checks>>("diagnostics");
+      blocked.current=!!result.preferenceError;
+      setChecks(result);
+    }catch(e){blocked.current=true;setWarning(String(e));}
+  }
+  const recovery=!!checks?.preferenceError;
   const [rows, setRows] = useState<Session[]>([]);
   const [busy, setBusy] = useState(true);
   const [error, setError] = useState("");
@@ -101,7 +112,7 @@ export function Simulator() {
   const [review,setReview]=useState("");
   const tried=useRef(new Set<string>());
   useEffect(()=>{
-    if(active||busy||job||review||!rows.length)return;
+    if(blocked.current||active||busy||job||review||!rows.length)return;
     let stale=false;
     invoke<string[]>("reviews").then(ids=>{
       if(stale)return;
@@ -109,7 +120,7 @@ export function Simulator() {
       if(next){tried.current.add(next);setReview(next)}
     }).catch(e=>{if(!stale)setFailures(old=>[...old,String(e)])});
     return ()=>{stale=true};
-  },[active,busy,job,review,rows]);
+  },[active,busy,job,review,rows,recovery]);
   const reviewing=rows.find(row=>row.id===review);
   function finishReview(problem?:string){
     if(problem)setFailures(old=>[...old,review.slice(0,8)+" · "+problem]);
@@ -120,8 +131,11 @@ export function Simulator() {
   const past = rows.filter(row => row !== active && (!speaker||row.transcript.includes("] "+speaker+": ")) && (!notesOnly||row.notes.trim()) && (!tag||row.tags.split(',').map(x=>x.trim()).includes(tag)) && (!stars || row.starred) &&
     [row.title,row.notes,row.tags,showNames(row.transcript,profiles)].join(" ").toLowerCase().includes(query.trim().toLowerCase()));
 
+  const speech=useSpeechProgress(pt,()=>{
+    pauseQueue.current=true;setPaused(true);localStorage.setItem("pause-transcription","true");
+  });
   async function processQueue(){
-    if(processing.current||pauseQueue.current||capturing.current)return;
+    if(blocked.current||processing.current||pauseQueue.current||capturing.current)return;
     processing.current=true;
     try{
       const ids=(await refreshQueue()).filter(([,tries])=>tries<3).map(([id])=>id);
@@ -129,9 +143,10 @@ export function Simulator() {
         if(pauseQueue.current||capturing.current)break;
         setJob((pt?"Transcrevendo ":"Transcribing ")+(i+1)+"/"+ids.length);
         try{
-          const transcript=await invoke<string>("transcribe",{id,options:speechOptions()});
+          const transcript=await speech.transcribe(id);
           setRows(prev=>prev.map(row=>row.id===id?{...row,transcript}:row));
         }catch(e){
+          if(String(e)==="Cancelled")break;
           setFailures(prev=>[...prev,id.slice(0,8)+" · "+String(e)]);
           if(String(e).includes("OPENVOXIS_"))break;
         }
@@ -158,7 +173,8 @@ export function Simulator() {
   async function run(action: "start" | "stop" | "list") {
     setBusy(true);
     try {
-      const data=await sessions(action, active?.id, mic, system, live, language, devices.some(([id])=>id===input)?input:"",acoustic,manual);
+      const data=await sessions(action, active?.id, mic, system, live, language, devices.some(([id])=>id===input)?input:"",acoustic,manual,action==="start"&&real?{...plan,model:plan.automatic&&live&&!manual&&!recovery?(localStorage.getItem("ollama")||""):""}:undefined);
+      if(action==="start"&&real)setPlan({agenda:"",glossary:"",minutes:0,automatic:false});
       capturing.current=data.some(r=>r.status==="running");
       setRows(data);
       if(!data.some(r=>r.status==="running"))void processQueue();
@@ -171,7 +187,7 @@ export function Simulator() {
     }
   }
 
-  useEffect(() => { void run("list"); }, []);
+  useEffect(() => { void check().then(()=>run("list")); }, []);
   useEffect(() => { document.documentElement.lang = lang; }, [lang]);
   useEffect(() => {
     if (!active) return;
@@ -217,6 +233,14 @@ export function Simulator() {
         <option value="en">English</option><option value="pt-BR">Português</option>
       </select>
     </header>
+    {recovery&&<aside role="alert">
+      <strong>{pt?"Configuração de transcrição inválida":"Invalid transcription settings"}</strong>
+      <pre>{checks?.preferenceError}</pre>
+      <p>{pt?"Novas gravações ficam sem transcrição automática. A fila e a limpeza por prazo estão suspensas. Escolha outro modelo no diagnóstico ou tente novamente.":"New recordings use manual transcription. The queue and expiry cleanup are paused. Select a model in diagnostics or retry."}</p>
+      <p>{Intl.DateTimeFormat().resolvedOptions().timeZone}</p>
+      <button onClick={()=>void check().then(()=>processQueue())}>{t.retry}</button>
+      <button disabled={!!active||busy} onClick={()=>{setMic(true);setSystem(true)}}>{pt?"Selecionar as duas trilhas":"Select both tracks"}</button>
+    </aside>}
     <details onToggle={e=>{setMetrics(e.currentTarget.open);if(e.currentTarget.open)check()}}>
       <summary>{pt?"Diagnóstico local":"Local diagnostics"}</summary>
       <SpeechSettings pt={pt} disabled={!!active||!!job}/>
@@ -235,8 +259,16 @@ export function Simulator() {
       <fieldset disabled={busy || !!active}>
         <label><input type="checkbox" checked={mic} onChange={e=>setMic(e.target.checked)}/>{pt?"Microfone":"Microphone"}</label>
         <label><input type="checkbox" checked={system} onChange={e=>setSystem(e.target.checked)}/>{pt?"Áudio do sistema":"System audio"}</label>
-        {real&&<label><input type="checkbox" checked={manual} onChange={e=>{setManual(e.target.checked);localStorage.setItem("manual-transcription",String(e.target.checked))}}/>{pt?"Gravar sem transcrição automática":"Record without automatic transcription"}</label>}
-        {real&&!manual&&<><label><input type="checkbox" checked={live} onChange={e=>setLive(e.target.checked)}/>{pt?"Texto ao vivo":"Live text"}</label>
+        {real&&!active&&<details>
+          <summary>{pt?"Preparar reunião":"Prepare meeting"}</summary>
+          <label>{pt?"Pauta, um assunto por linha":"Agenda, one topic per line"}<textarea maxLength={12000} value={plan.agenda} onChange={e=>setPlan({...plan,agenda:e.target.value})}/></label>
+          <label>{pt?"Glossário":"Glossary"}<input maxLength={2000} value={plan.glossary} onChange={e=>setPlan({...plan,glossary:e.target.value})}/></label>
+          <label>{pt?"Duração prevista em minutos":"Planned minutes"}<input type="number" min={1} max={1440} value={plan.minutes||""} onChange={e=>setPlan({...plan,minutes:Math.max(0,Math.min(1440,Math.floor(Number(e.target.value))))})}/></label>
+          {!manual&&!recovery&&live&&<label><input type="checkbox" checked={plan.automatic} onChange={e=>setPlan({...plan,automatic:e.target.checked})}/>{pt?"Coletar com Ollama e revisar em segundo plano":"Collect with Ollama and review in background"}</label>}
+          {!manual&&!recovery&&live&&plan.automatic&&<label>{pt?"Modelo local":"Local model"}<input defaultValue={localStorage.getItem("ollama")||""} onChange={e=>localStorage.setItem("ollama",e.target.value.trim())}/></label>}
+        </details>}
+        {real&&<label><input type="checkbox" disabled={recovery} checked={manual||recovery} onChange={e=>{setManual(e.target.checked);localStorage.setItem("manual-transcription",String(e.target.checked))}}/>{pt?"Gravar sem transcrição automática":"Record without automatic transcription"}</label>}
+        {real&&!manual&&!recovery&&<><label><input type="checkbox" checked={live} onChange={e=>setLive(e.target.checked)}/>{pt?"Texto ao vivo":"Live text"}</label>
         <select aria-label={pt?"Idioma da fala":"Speech language"} value={language} onChange={e=>setLanguage(e.target.value)}>
           <option value="">{pt?"Automático":"Auto"}</option><option value="pt">Português</option><option value="en">English</option>
         </select></>}
@@ -278,7 +310,7 @@ export function Simulator() {
       {warning&&<aside>{warning}</aside>}
       {text&&<pre className="live">{showNames(text,profiles)}</pre>}
       <Screens live id={active.id} pt={pt} at={(active.duration_ms+tick)/1000}/>
-      <Assistant key={active.id} id={active.id} pt={pt} transcript={showNames(text,profiles)} notes={liveNotes}/>
+      <Assistant elapsed={(active.duration_ms+tick)/1000} key={active.id} id={active.id} pt={pt} transcript={showNames(text,profiles)} notes={liveNotes}/>
     </div>}
     <Voices profiles={profiles} pt={pt} refresh={(p,merged)=>{
       setProfiles(p);
@@ -288,17 +320,17 @@ export function Simulator() {
       <label><input type="checkbox" checked={importScreens} disabled={busy||!!active||!!job} onChange={e=>setImportScreens(e.target.checked)}/>{pt?"Incluir telas e OCR do Recorder":"Include Recorder screenshots and OCR"}</label>
       <button disabled={busy||!!active||!!job} onClick={importFiles}>{pt?"Importar arquivos":"Import files"}</button>
     </div>
-    {!active&&!busy&&!review&&!job&&<DueAudio rows={rows} pt={pt}/>}
+    {checks&&!recovery&&!active&&!busy&&!review&&!job&&<DueAudio rows={rows} pt={pt}/>}
     {(!!queued.length||paused||!!job)&&<section>
       <h3>{pt?"Fila de transcrição":"Transcription queue"} · {queued.length}</h3>
       <button disabled={!!review} onClick={toggleQueue}>{paused?(pt?"Retomar fila":"Resume queue"):job?(pt?"Pausar após esta reunião":"Pause after this meeting"):(pt?"Pausar fila":"Pause queue")}</button>
-      {!paused&&!job&&<button disabled={!!active||!!review||busy||!queued.some(([,n])=>n<3)} onClick={()=>void processQueue()}>{pt?"Tentar pendentes":"Retry pending"}</button>}
+      {!recovery&&!paused&&!job&&<button disabled={!!active||!!review||busy||!queued.some(([,n])=>n<3)} onClick={()=>void processQueue()}>{pt?"Tentar pendentes":"Retry pending"}</button>}
       {queued.map(([id,n])=>{
         const entry=rows.find(r=>r.id===id);
         return <p key={id}>{entry?.title||id.slice(0,8)} · {pt?"Tentativas":"Attempts"} {n}{n>=3&&(pt?" · Use Transcrever localmente nos detalhes":" · Use Transcribe locally in details")}</p>
       })}
     </section>}
-    <p role="status">{job}</p>
+    <p role="status">{job}</p>{speech.status}
     {reviewing&&<aside>
       <p role="status">{pt?"Revisando transcrição final":"Reviewing final transcript"} · {reviewing.title||review.slice(0,8)}</p>
       <Assistant key={review} id={review} pt={pt} transcript={reviewing.transcript} notes={reviewing.notes} finish={finishReview}/>
@@ -369,6 +401,8 @@ function Tracks({row,pt,update,locked,remove,reviewing}:{reviewing:boolean;locke
   const [opened,setOpened]=useState(false);
   const [frames,setFrames]=useState<Frame[]>([]);
   const moments=useMemo(()=>opened?timeline(row.transcript,draft.notes,frames):[],[opened,row.transcript,draft.notes,frames]);
+  const [limit,setLimit]=useState(()=>[1,3,6,10].includes(Number(localStorage.getItem("turn-limit")))?Number(localStorage.getItem("turn-limit")):6);
+  const blocks=useMemo(()=>groupTurns(moments,limit),[moments,limit]);
   const current=currentSpeech(moments,at);
   const [find,setFind]=useState("");
   const noteField=useRef<HTMLTextAreaElement>(null);
@@ -394,12 +428,13 @@ function Tracks({row,pt,update,locked,remove,reviewing}:{reviewing:boolean;locke
     } catch(e){setMessage(String(e))}
     finally{setPending(false)}
   }
+  const speech=useSpeechProgress(pt);
   async function submit(transcribe:boolean){
     setPending(true);
     setMessage("");
     try {
       if (transcribe) {
-        const transcript=await invoke<string>("transcribe",{id,options:speechOptions()});
+        const transcript=await speech.transcribe(id);
         update({transcript});
       } else {
         await invoke("edit",{id,...draft});
@@ -454,7 +489,7 @@ function Tracks({row,pt,update,locked,remove,reviewing}:{reviewing:boolean;locke
       </select>
       {scope&&<button className="danger" disabled={pending||locked} onClick={erase}>{pt?"Confirmar exclusão permanente":"Confirm permanent deletion"}</button>}
     </div>
-    <p role="status">{pending?"…":message}</p>
+    {speech.status||<p role="status">{pending?"…":message}</p>}
     {row.transcript && <>
       <button onClick={()=>navigator.clipboard.writeText(row.transcript).catch(e=>setMessage(String(e)))}>
         {pt?"Copiar transcrição":"Copy transcript"}
@@ -463,13 +498,23 @@ function Tracks({row,pt,update,locked,remove,reviewing}:{reviewing:boolean;locke
     {!!moments.length&&<section>
       <h3>{pt?"Linha do tempo":"Timeline"}</h3>
       <input type="search" placeholder={pt?"Buscar nas falas, notas e telas":"Find speech, notes and screens"} value={find} onChange={e=>setFind(e.target.value)}/>
-      {moments.map((m,index)=>!(m.kind==="screen"?m.frame.text+" "+(m.frame.description||""):m.line).toLowerCase().includes(find.trim().toLowerCase())?null:m.kind==="screen"?
-        <ScreenCard key={index} frame={m.frame} pt={pt} jump={paths.length?t=>void play(t):undefined}/>:
-        <div key={index} className="moment"><button className={"utterance "+m.kind} aria-current={current===index?"time":undefined}
-          disabled={!paths.length} onClick={()=>void play(m.at)}>{m.kind==="note"?"★ ":""}{m.line}</button>
-          <button onClick={()=>copy(m.line)}>{pt?"Copiar":"Copy"}</button>
-          {m.kind==="speech"&&<button onClick={()=>annotate(m.at)}>{pt?"Anotar":"Add note"}</button>}
-        </div>)}
+      <label>{pt?"Falas por bloco":"Utterances per block"} <select value={limit} onChange={e=>{setLimit(Number(e.target.value));localStorage.setItem("turn-limit",e.target.value)}}>
+        {[1,3,6,10].map(n=><option key={n}>{n}</option>)}
+      </select></label>
+      {blocks.map(({first,parts,speaker})=>{
+        const lines=parts.map(m=>m.kind==="screen"?m.frame.text+" "+(m.frame.description||""):m.line);
+        if(!lines.some(line=>line.toLowerCase().includes(find.trim().toLowerCase())))return null;
+        return <div key={first} className={parts.length>1?"turn":undefined} data-current={current>=first&&current<first+parts.length}>
+          {parts.length>1&&<header><strong>{speaker}</strong> · {parts.length} <button onClick={()=>copy(lines.join("\n"))}>{pt?"Copiar bloco":"Copy block"}</button></header>}
+          {parts.map((m,i)=>m.kind==="screen"?
+            <ScreenCard key={i} frame={m.frame} pt={pt} jump={paths.length?t=>void play(t):undefined}/>:
+            <div key={i} className="moment"><button className={"utterance "+m.kind} aria-current={current===first+i?"time":undefined}
+              disabled={!paths.length} onClick={()=>void play(m.at)}>{m.kind==="note"?"★ ":""}{m.line}</button>
+              <button onClick={()=>copy(m.line)}>{pt?"Copiar":"Copy"}</button>
+              {m.kind==="speech"&&<button onClick={()=>annotate(m.at)}>{pt?"Anotar":"Add note"}</button>}
+            </div>)}
+        </div>
+      })}
     </section>}
   </details>;
 }

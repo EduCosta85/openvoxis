@@ -39,7 +39,15 @@ foreach ($w in $root.FindAll([Windows.Automation.TreeScope]::Children,[Windows.A
             try { if (![WindowApi]::PrintWindow($handle,$dc,2)) { throw 'Capture failed' } }
             finally { $graphics.ReleaseHdc($dc) }
         } finally { $graphics.Dispose() }
-        $image.Save($env:OV_IMAGE,[Drawing.Imaging.ImageFormat]::Png)
+        $l,$t,$r,$b = [int[]]($env:OV_MARGINS -split ',')
+        $x = [int][Math]::Ceiling($width*$l/100)
+        $y = [int][Math]::Ceiling($height*$t/100)
+        $w = [int][Math]::Floor($width*(100-$r)/100)-$x
+        $h = [int][Math]::Floor($height*(100-$b)/100)-$y
+        if ($w -lt 1 -or $h -lt 1) { throw 'Empty crop' }
+        $crop = $image.Clone([Drawing.Rectangle]::new($x,$y,$w,$h),$image.PixelFormat)
+        try { $crop.Save($env:OV_IMAGE,[Drawing.Imaging.ImageFormat]::Png) }
+        finally { $crop.Dispose() }
     } finally { $image.Dispose() }
     '[]'
     exit 0

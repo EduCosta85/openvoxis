@@ -34,3 +34,23 @@ export function currentSpeech(moments:Moment[],clock:number){
   for(let i=moments.length-1;i>=0;i--)if(moments[i].kind==="speech"&&moments[i].at<=clock)return i;
   return -1;
 }
+
+export function groupTurns(moments:Moment[],limit:number){
+  const blocks:{first:number;parts:Moment[];speaker?:string}[]=[];
+  for(const [index,m] of moments.entries()){
+    const speaker=m.kind==="speech"?/^\[[\d:]+\]\s+([^:]+):/.exec(m.line)?.[1]:undefined;
+    const prev=blocks.at(-1);
+    if(prev&&speaker&&speaker===prev.speaker&&prev.parts.length<limit&&
+       m.at-prev.parts[0]!.at<=90&&m.at-prev.parts.at(-1)!.at<=20){
+      prev.parts.push(m);
+    }else blocks.push({first:index,parts:[m],speaker});
+  }
+  return blocks;
+}
+
+export function figureCandidate(frame:Frame|undefined){
+  if(!frame?.path||frame.description||frame.error)return false;
+  const text=frame.text.trim();
+  return text.length<60||/\b(chart|graph|diagram|figure|fluxograma|gráfico|diagrama|figura|axis|eixo)\b/iu.test(text)
+    || (text.match(/\d+(?:[.,]\d+)?%/g)?.length??0)>=3;
+}

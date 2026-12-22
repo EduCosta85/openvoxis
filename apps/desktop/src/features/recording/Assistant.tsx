@@ -1,3 +1,4 @@
+import {agendaCards,remainingMinutes} from "./agenda";
 import {timestamp} from "./timeline";
 import {collect,type Batch} from "./collection";
 import {invoke} from "@tauri-apps/api/core";
@@ -6,10 +7,10 @@ import {useEffect,useState,useRef} from "react";
 import {reconcile,type Item} from "./reconcile";
 type Reply={source?:string;question:string;answer:string;quote:string;model:string};
 type Result={consulted?:string[];failed?:string[];counts?:Record<string,number>;items:Item[];title:string;tags:string[];answers:Reply[]};
-type Saved={background?:boolean;proposal?:Result;reviewModel?:string;items:Item[];chat:Reply[];agenda:string;glossary:string};
+type Saved={minutes?:number;covered?:string[];background?:boolean;proposal?:Result;reviewModel?:string;items:Item[];chat:Reply[];agenda:string;glossary:string};
 const initial:Saved={items:[],chat:[],agenda:"",glossary:""};
 
-export function Assistant({id,pt,transcript,notes,suggest,finish,jump}:{jump?:(at:number)=>void;finish?:(problem?:string)=>void;id:string;pt:boolean;transcript:string;notes:string;suggest?:(title:string,tags:string)=>void}){
+export function Assistant({id,pt,transcript,notes,suggest,finish,jump,elapsed}:{elapsed?:number;jump?:(at:number)=>void;finish?:(problem?:string)=>void;id:string;pt:boolean;transcript:string;notes:string;suggest?:(title:string,tags:string)=>void}){
  const [data,setData]=useState(initial);
  const [loaded,setLoaded]=useState(false);
  const [model,setModel]=useState(localStorage.getItem("ollama")||"");
@@ -155,23 +156,37 @@ export function Assistant({id,pt,transcript,notes,suggest,finish,jump}:{jump?:(a
  function edit(i:number,patch:Partial<Item>){
    void save({...data,items:data.items.map((x,j)=>i===j?{...x,...patch}:x)});
  }
+ const [onlyOpen,setOnlyOpen]=useState(false);
+ const [openReport,setOpenReport]=useState(false);
+ const cards=agendaCards(data.agenda);
+ const left=cards.filter(card=>!data.covered?.includes(card));
+ const pending=data.items.filter(x=>!x.hidden&&!x.superseded&&!x.done);
+ const remaining=remainingMinutes(data.minutes,elapsed);
+ const ending=remaining!==undefined&&remaining<=5&&(left.length+pending.length)>0;
  async function exportMeeting(){
-   const content=[data.agenda,...data.items.filter(x=>!x.hidden&&!x.superseded).map(x=>
+   const content=[cards.map(c=>(left.includes(c)?"[ ] ":"[x] ")+c).join("\n"),...data.items.filter(x=>!x.hidden&&!x.superseded).map(x=>
      (x.done?"[x] ":"[ ] ")+x.kind+" · "+x.text+" · "+x.owner+"\n“"+x.quote+"”"),
      notes,transcript,...data.chat.map(x=>[x.question,x.answer,x.quote,x.source||"Meeting",x.model].join("\n"))
    ].filter(Boolean).join("\n\n");
-   try{await invoke("report",{content})}catch(e){setError(String(e))}
+   try{await invoke("report",{content,open:openReport})}catch(e){setError(String(e))}
  }
  if(finish)return <button disabled={!busy} onClick={cancel}>{label("Interromper revisão","Stop review")}</button>;
- return <details className="assistant">
+ return <>
+ {ending&&<aside role="status">{remaining===0?label("Tempo previsto encerrado","Planned time reached"):remaining+label(" min restantes"," min left")} · {left.length} {label("assuntos restantes","topics remaining")} · {pending.length} {label("itens em aberto","open items")}</aside>}
+ <details className="assistant">
    <summary>{label("Assistente e conversa","Assistant and chat")}</summary>
    <p>{label("Usa o Ollama deste computador. Escolha um modelo local instalado.","Uses Ollama on this computer. Choose an installed local model.")}</p>
    <fieldset disabled={!loaded||busy} className="fields">
+    <label><input type="checkbox" checked={openReport} onChange={e=>setOpenReport(e.target.checked)}/>{label("Abrir relatório após salvar","Open report after saving")}</label>
     <button onClick={exportMeeting}>{label("Exportar relatório HTML","Export HTML report")}</button>
     <button onClick={()=>invoke<string[]>("assistant",{request:{listModels:true}}).then(setModels).catch(e=>setError(String(e)))}>{label("Listar modelos do Ollama","List Ollama models")}</button>
     <datalist id={"models-"+id}>{models.map(m=><option key={m} value={m}/>)}</datalist>
     <label>{label("Modelo","Model")}<input list={"models-"+id} value={model} disabled={auto} onChange={e=>setModel(e.target.value)}/></label>
     <label>{label("Pauta","Agenda")}<textarea value={data.agenda} onChange={e=>setData({...data,agenda:e.target.value})} onBlur={()=>save(data)}/></label>
+    {cards.length>0&&<details open={ending||undefined}>
+      <summary>{label("Assuntos tratados","Covered topics")} · {cards.length-left.length}/{cards.length}</summary>
+      {cards.map(card=><label key={card}><input type="checkbox" checked={!left.includes(card)} onChange={e=>void save({...data,covered:cards.filter(c=>c===card?e.target.checked:!left.includes(c))})}/>{card}</label>)}
+    </details>}
     <details>
       <summary>{label("Preparar contexto pela pauta","Prepare context from the agenda")}</summary>
       <p>{label("Somente o texto abaixo vai para a fonte escolhida. Revise os trechos antes de adicioná-los ao contexto local.","Only the text below goes to the selected source. Review excerpts before adding them to local context.")}</p>
@@ -196,7 +211,8 @@ export function Assistant({id,pt,transcript,notes,suggest,finish,jump}:{jump?:(a
     <button disabled={!model||!transcript} onClick={()=>ask("")}>{label("Coletar tarefas, decisões e perguntas","Collect tasks, decisions and questions")}</button>
     {proposal&&suggest&&<button onClick={()=>suggest(proposal.title,proposal.tags.join(", "))}>{label("Usar sugestão","Use suggestion")} · {proposal.title} · {proposal.tags.join(", ")}</button>}
     {proposal&&suggest&&<button onClick={()=>{setProposal(undefined);void save({...data,proposal:undefined})}}>{label("Dispensar sugestão","Dismiss suggestion")}</button>}
-    {data.items.map((x,i)=>x.hidden||x.superseded?null:<div key={i}>
+    <label><input type="checkbox" checked={onlyOpen} onChange={e=>setOnlyOpen(e.target.checked)}/>{label("Apenas pendências","Only open items")} · {pending.length}</label>
+    {data.items.map((x,i)=>x.hidden||x.superseded||(onlyOpen&&x.done)?null:<div key={i}>
       <b>{x.kind}</b>
       <input aria-label={label("Texto","Text")} value={x.text} onChange={e=>setData({...data,items:data.items.map((v,j)=>j===i?{...v,edited:true,text:e.target.value}:v)})} onBlur={()=>save(data)}/>
       <input placeholder={label("Responsável","Owner")} value={x.owner} onChange={e=>setData({...data,items:data.items.map((v,j)=>j===i?{...v,edited:true,owner:e.target.value}:v)})} onBlur={()=>save(data)}/>
@@ -234,5 +250,5 @@ export function Assistant({id,pt,transcript,notes,suggest,finish,jump}:{jump?:(a
    </fieldset>
    {busy&&<button onClick={cancel}>{label("Interromper assistente","Stop assistant")}</button>}
    <p role="status">{busy?"…":error}</p>
- </details>
+ </details></>
 }

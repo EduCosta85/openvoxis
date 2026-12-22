@@ -57,3 +57,7 @@ body:has(.call-panel) { margin:0;overflow:hidden }
 .call-panel { box-sizing:border-box;height:100vh;padding:16px 20px;border-radius:0 }
 .call-panel p {margin:8px 0;font-size:15px}
 .call-panel button {padding:8px 14px;margin-right:8px;font-size:14px}
+.turn {border-inline-start:3px solid #83979a55;padding:6px 12px;margin-block:14px}
+.turn[data-current=true] {border-color:#169983;background:#1699830d}
+.turn header {display:flex;gap:.5em;align-items:center;flex-wrap:wrap}
+.turn header button {padding:5px 9px;font-size:.85em;margin-inline-start:auto}
