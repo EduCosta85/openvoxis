@@ -26,3 +26,24 @@ test("live collection waits for a pause or a speaker change and bounds delay",()
   assert.equal(collect(first,line+" there",90000).due,true);
   assert.equal(collect({...first,previous:line},line,90000).due,false);
 });
+
+import {reconcile} from "../apps/desktop/src/features/recording/reconcile.ts";
+test("final review preserves human choices and rejects unsupported items",()=>{
+  const original={kind:"task",text:"Book",owner:"me",quote:"Book today",provisional:true};
+  const revised={...original,owner:"team"};
+  for(const flag of ["confirmed","hidden","edited","done"]){
+    const saved={...original,[flag]:true};
+    assert.deepEqual(reconcile([saved],[revised],"Book today",true),[saved]);
+  }
+  const updated=reconcile([original],[revised,revised],"Book today",true);
+  assert.equal(updated.length,1);
+  assert.equal(updated[0].owner,"team");
+  assert.deepEqual(reconcile([],[original],"unrelated",true),[]);
+});
+test("changed evidence archives the draft and keeps the replacement",()=>{
+  const old={kind:"task",text:"Book",owner:"me",quote:"Book now",provisional:true};
+  const next={...old,quote:"Book tomorrow"};
+  const result=reconcile([old],[next],next.quote,true);
+  assert.equal(result[0].superseded,true);
+  assert.equal(result[1].provisional,false);
+});

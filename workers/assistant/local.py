@@ -57,13 +57,25 @@ def verified(items, transcript):
         yield {"kind": kind, "text": text, "quote": quote, "owner": str(item.get("owner") or "")}
 
 
+def windows(text,limit=12000):
+    start = 0
+    while start < len(text):
+        stop = min(start + limit, len(text))
+        if stop < len(text):
+            boundary = text.rfind("\n", start, stop)
+            if boundary > start:
+                stop = boundary + 1
+        yield text[start:stop]
+        start = stop
+
+
 def respond(data, generate=run):
     transcript = data["transcript"]
     if not transcript.strip():
         raise ValueError("A transcript is required")
     question = data.get("question", "").strip()
     result = {"items": [], "tags": [], "title": "", "answers": []}
-    chunks = [("Meeting", transcript[i:i+12000]) for i in range(0, len(transcript), 12000)]
+    chunks = [("Meeting", fragment) for fragment in windows(transcript)]
     if question:
         words = set(re.findall(r"\w{4,}", question.casefold()))
         for title, document in data.get("sources", [])[:25]:

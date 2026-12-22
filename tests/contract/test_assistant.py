@@ -25,3 +25,11 @@ class Evidence(unittest.TestCase):
         no = respond(data, lambda *_: {"answer": "Friday", "quote": ""})
         self.assertEqual(yes["answers"][0]["quote"], data["transcript"])
         self.assertEqual(no["answers"], [])
+
+    def test_windows_keep_utterances_and_do_not_drop_text(self):
+        from workers.assistant.local import windows
+        text="a"*11995+"\n[01:00] ship the plan\n"+"x"*18000
+        chunks=list(windows(text))
+        self.assertEqual("".join(chunks),text)
+        self.assertTrue(chunks[1].startswith("[01:00] ship"))
+        self.assertLessEqual(max(map(len,chunks)),12000)

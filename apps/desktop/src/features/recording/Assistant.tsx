@@ -3,7 +3,7 @@ import {collect,type Batch} from "./collection";
 import {invoke} from "@tauri-apps/api/core";
 import {useEffect,useState,useRef} from "react";
 
-type Item={kind:string;text:string;quote:string;owner:string;confirmed?:boolean;done?:boolean;hidden?:boolean};
+import {reconcile,type Item} from "./reconcile";
 type Reply={source?:string;question:string;answer:string;quote:string;model:string};
 type Result={failed?:string[];counts?:Record<string,number>;items:Item[];title:string;tags:string[];answers:Reply[]};
 type Saved={background?:boolean;proposal?:Result;reviewModel?:string;items:Item[];chat:Reply[];agenda:string;glossary:string};
@@ -70,7 +70,7 @@ export function Assistant({id,pt,transcript,notes,suggest,finish,jump}:{jump?:(a
        .map((f:{at:number;text:string;description?:string})=>[f.at,f.text,f.description||""]);
      const sources=q&&history?await invoke<[string,string][]>("references",{id,question:q}):[];
      if(job.current!==key){if(active.current===session)finish?.();return;}
-     const response=await invoke<Result>("assistant",{request:{job:key,model,git:!!q&&git,mcp:!!q&&mcp,sources:[...sources,...docs],question:q,transcript,notes,screens,items:q?data.items.filter(item=>!item.hidden):[],language:pt?"Portuguese":"English",agenda:data.agenda,glossary:data.glossary}});
+     const response=await invoke<Result>("assistant",{request:{job:key,model,git:!!q&&git,mcp:!!q&&mcp,sources:[...sources,...docs],question:q,transcript,notes,screens,items:q?data.items.filter(item=>!item.hidden&&!item.superseded):[],language:pt?"Portuguese":"English",agenda:data.agenda,glossary:data.glossary}});
      if(active.current!==session)return;
      if(job.current!==key){finish?.();return;}
      if(q){
@@ -82,9 +82,9 @@ export function Assistant({id,pt,transcript,notes,suggest,finish,jump}:{jump?:(a
        setQuestion("");
      }else{
        setProposal(response);
-       const key=(item:Item)=>item.kind+"|"+item.quote.toLowerCase().replace(/\s+/g," ").trim();
-       const seen=new Set(data.items.map(key));
-       await save({...data,proposal:response,background:suggest||finish?false:data.background,reviewModel:suggest||finish?undefined:data.reviewModel,items:[...data.items,...response.items.filter(x=>{if(seen.has(key(x)))return false;seen.add(key(x));return true})]});
+       const final=!!(suggest||finish);
+       const items=reconcile(data.items,response.items,transcript,final);
+       await save({...data,proposal:{...response,items:[]},background:final?false:data.background,reviewModel:final?undefined:data.reviewModel,items});
      }
      finish?.();
    }catch(e){
@@ -133,7 +133,7 @@ export function Assistant({id,pt,transcript,notes,suggest,finish,jump}:{jump?:(a
    void save({...data,items:data.items.map((x,j)=>i===j?{...x,...patch}:x)});
  }
  async function exportMeeting(){
-   const content=[data.agenda,...data.items.filter(x=>!x.hidden).map(x=>
+   const content=[data.agenda,...data.items.filter(x=>!x.hidden&&!x.superseded).map(x=>
      (x.done?"[x] ":"[ ] ")+x.kind+" · "+x.text+" · "+x.owner+"\n“"+x.quote+"”"),
      notes,transcript,...data.chat.map(x=>[x.question,x.answer,x.quote,x.source||"Meeting",x.model].join("\n"))
    ].filter(Boolean).join("\n\n");
@@ -159,10 +159,10 @@ export function Assistant({id,pt,transcript,notes,suggest,finish,jump}:{jump?:(a
     <button disabled={!model||!transcript} onClick={()=>ask("")}>{label("Coletar tarefas, decisões e perguntas","Collect tasks, decisions and questions")}</button>
     {proposal&&suggest&&<button onClick={()=>suggest(proposal.title,proposal.tags.join(", "))}>{label("Usar sugestão","Use suggestion")} · {proposal.title} · {proposal.tags.join(", ")}</button>}
     {proposal&&suggest&&<button onClick={()=>{setProposal(undefined);void save({...data,proposal:undefined})}}>{label("Dispensar sugestão","Dismiss suggestion")}</button>}
-    {data.items.map((x,i)=>x.hidden?null:<div key={i}>
+    {data.items.map((x,i)=>x.hidden||x.superseded?null:<div key={i}>
       <b>{x.kind}</b>
-      <input aria-label={label("Texto","Text")} value={x.text} onChange={e=>setData({...data,items:data.items.map((v,j)=>j===i?{...v,text:e.target.value}:v)})} onBlur={()=>save(data)}/>
-      <input placeholder={label("Responsável","Owner")} value={x.owner} onChange={e=>setData({...data,items:data.items.map((v,j)=>j===i?{...v,owner:e.target.value}:v)})} onBlur={()=>save(data)}/>
+      <input aria-label={label("Texto","Text")} value={x.text} onChange={e=>setData({...data,items:data.items.map((v,j)=>j===i?{...v,edited:true,text:e.target.value}:v)})} onBlur={()=>save(data)}/>
+      <input placeholder={label("Responsável","Owner")} value={x.owner} onChange={e=>setData({...data,items:data.items.map((v,j)=>j===i?{...v,edited:true,owner:e.target.value}:v)})} onBlur={()=>save(data)}/>
       <blockquote>{x.quote}</blockquote>
       {evidence(x.quote)}
       <button aria-pressed={!!x.confirmed} onClick={()=>edit(i,{confirmed:!x.confirmed})}>{x.confirmed?label("Confirmado ✓","Confirmed ✓"):label("Confirmar","Confirm")}</button>
@@ -171,6 +171,13 @@ export function Assistant({id,pt,transcript,notes,suggest,finish,jump}:{jump?:(a
       <button onClick={()=>edit(i,{done:!x.done})}>{x.done?label("Reabrir","Reopen"):label("Resolver","Resolve")}</button>
       <button onClick={()=>edit(i,{hidden:true})}>{label("Descartar","Dismiss")}</button>
     </div>)}
+    {data.items.some(x=>x.hidden||x.superseded)&&<details>
+      <summary>{label("Descartados e substituídos","Dismissed and superseded")}</summary>
+      {data.items.map((x,i)=>x.hidden||x.superseded?<div key={i}>
+        <p>{x.text}</p><blockquote>{x.quote}</blockquote>
+        <button onClick={()=>edit(i,{hidden:false,superseded:false,edited:true})}>{label("Restaurar","Restore")}</button>
+      </div>:null)}
+    </details>}
     {data.chat.map((x,i)=><div key={i}><b>{x.question}</b><p>{x.answer}</p><blockquote>{x.quote}</blockquote>{x.source==="Meeting"&&evidence(x.quote)}<small>{x.model} · {x.source}</small></div>)}
     <label><input type="checkbox" checked={history} onChange={e=>setHistory(e.target.checked)}/>{label("Consultar outras reuniões locais","Search other local meetings")}</label>
     <button onClick={()=>invoke<[string,string][]>("documents").then(setDocs).catch(e=>setError(String(e)))}>{label("Selecionar documentos locais","Select local documents")}</button>

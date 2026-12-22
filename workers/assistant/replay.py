@@ -21,29 +21,36 @@ def replay(text, model, language, speed, generate=respond):
     found = []
     seen = set()
 
-    def collect():
+    def collect(batch, phase):
         for item in generate(dict(transcript="\n".join(line for _, line in batch),
                                   model=model, language=language))["items"]:
+            if item.get("hidden") or item.get("superseded"):
+                continue
             source = next((at for at, line in batch if item["quote"] in line), None)
-            key = item["kind"], item["text"].casefold()
+            key = item["kind"], item["quote"].casefold()
             if source is not None and key not in seen:
                 seen.add(key)
-                found.append(dict(item, at=source))
+                found.append(dict(item, at=source, phase=phase))
 
     for at, line in turns(text):
         if speed > 0:
             time.sleep(max(0, at - previous) / speed)
         previous = at
         if batch and at - batch[0][0] >= 60:
-            collect()
+            collect(batch, "live")
             batch.clear()
         batch.append((at, line))
     if batch:
-        collect()
+        collect(batch, "live")
+    final = list(turns(text))
+    if final:
+        collect(final, "final")
     return found
 
 
 def evaluate(found, labels, window=60):
+    found = [x for x in found if not x.get("hidden") and not x.get("superseded")]
+    labels = [x for x in labels if not x.get("hidden") and not x.get("superseded")]
     matches = []
     used = set()
     for item in found:
@@ -54,7 +61,7 @@ def evaluate(found, labels, window=60):
                 continue
             common = set(re.findall(r"\w+", item["text"].casefold())).intersection(
                 re.findall(r"\w+", target["text"].casefold()))
-            if common or gap <= 10:
+            if common:
                 possible.append((gap, -len(common), index))
         if possible:
             index = min(possible)[2]
@@ -75,5 +82,10 @@ if __name__ == "__main__":
     items = replay(args.transcript.read_text(encoding="utf-8"), args.model, args.language, args.speed)
     output = {"items": items}
     if args.labels:
-        output["evaluation"] = evaluate(items, json.loads(args.labels.read_text(encoding="utf-8"))["items"])
+        labels = json.loads(args.labels.read_text(encoding="utf-8"))["items"]
+        output["evaluation"] = evaluate(items, labels)
+        output["live"] = evaluate([x for x in items if x["phase"] == "live"], labels)
+        output["by_kind"] = {kind: evaluate([x for x in items if x["kind"] == kind],
+                                             [x for x in labels if x["kind"] == kind])
+                             for kind in sorted({x["kind"] for x in items + labels})}
     print(json.dumps(output, ensure_ascii=False, indent=2))
