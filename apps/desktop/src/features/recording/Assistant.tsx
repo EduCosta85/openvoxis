@@ -1,14 +1,15 @@
+import {timestamp} from "./timeline";
 import {collect,type Batch} from "./collection";
 import {invoke} from "@tauri-apps/api/core";
 import {useEffect,useState,useRef} from "react";
 
-type Item={kind:string;text:string;quote:string;owner:string;done?:boolean;hidden?:boolean};
+type Item={kind:string;text:string;quote:string;owner:string;confirmed?:boolean;done?:boolean;hidden?:boolean};
 type Reply={source?:string;question:string;answer:string;quote:string;model:string};
 type Result={failed?:string[];counts?:Record<string,number>;items:Item[];title:string;tags:string[];answers:Reply[]};
 type Saved={background?:boolean;proposal?:Result;reviewModel?:string;items:Item[];chat:Reply[];agenda:string;glossary:string};
 const initial:Saved={items:[],chat:[],agenda:"",glossary:""};
 
-export function Assistant({id,pt,transcript,notes,suggest,finish}:{finish?:(problem?:string)=>void;id:string;pt:boolean;transcript:string;notes:string;suggest?:(title:string,tags:string)=>void}){
+export function Assistant({id,pt,transcript,notes,suggest,finish,jump}:{jump?:(at:number)=>void;finish?:(problem?:string)=>void;id:string;pt:boolean;transcript:string;notes:string;suggest?:(title:string,tags:string)=>void}){
  const [data,setData]=useState(initial);
  const [loaded,setLoaded]=useState(false);
  const [model,setModel]=useState(localStorage.getItem("ollama")||"");
@@ -69,7 +70,7 @@ export function Assistant({id,pt,transcript,notes,suggest,finish}:{finish?:(prob
        .map((f:{at:number;text:string;description?:string})=>[f.at,f.text,f.description||""]);
      const sources=q&&history?await invoke<[string,string][]>("references",{id,question:q}):[];
      if(job.current!==key){if(active.current===session)finish?.();return;}
-     const response=await invoke<Result>("assistant",{request:{job:key,model,git:!!q&&git,mcp:!!q&&mcp,sources:[...sources,...docs],question:q,transcript,notes,screens,language:pt?"Portuguese":"English",agenda:data.agenda,glossary:data.glossary}});
+     const response=await invoke<Result>("assistant",{request:{job:key,model,git:!!q&&git,mcp:!!q&&mcp,sources:[...sources,...docs],question:q,transcript,notes,screens,items:q?data.items.filter(item=>!item.hidden):[],language:pt?"Portuguese":"English",agenda:data.agenda,glossary:data.glossary}});
      if(active.current!==session)return;
      if(job.current!==key){finish?.();return;}
      if(q){
@@ -121,6 +122,13 @@ export function Assistant({id,pt,transcript,notes,suggest,finish}:{finish?:(prob
    const timer=setInterval(()=>pulse.current(),5000);
    return ()=>clearInterval(timer);
  },[auto]);
+ function evidence(quote:string){
+   if(!jump||!quote)return null;
+   const line=transcript.split("\n").find(text=>text.includes(quote));
+   const seconds=line&&timestamp(line);
+   if(typeof seconds!=="number")return null;
+   return <button onClick={()=>jump(seconds)}>{label("Ouvir evidência","Play evidence")} · {Math.floor(seconds/60)}:{String(seconds%60).padStart(2,"0")}</button>
+ }
  function edit(i:number,patch:Partial<Item>){
    void save({...data,items:data.items.map((x,j)=>i===j?{...x,...patch}:x)});
  }
@@ -150,16 +158,20 @@ export function Assistant({id,pt,transcript,notes,suggest,finish}:{finish?:(prob
     {suggest&&data.reviewModel&&<button onClick={()=>save({...data,background:false,reviewModel:undefined})}>{label("Desativar revisão pendente","Disable pending review")}</button>}
     <button disabled={!model||!transcript} onClick={()=>ask("")}>{label("Coletar tarefas, decisões e perguntas","Collect tasks, decisions and questions")}</button>
     {proposal&&suggest&&<button onClick={()=>suggest(proposal.title,proposal.tags.join(", "))}>{label("Usar sugestão","Use suggestion")} · {proposal.title} · {proposal.tags.join(", ")}</button>}
+    {proposal&&suggest&&<button onClick={()=>{setProposal(undefined);void save({...data,proposal:undefined})}}>{label("Dispensar sugestão","Dismiss suggestion")}</button>}
     {data.items.map((x,i)=>x.hidden?null:<div key={i}>
       <b>{x.kind}</b>
       <input aria-label={label("Texto","Text")} value={x.text} onChange={e=>setData({...data,items:data.items.map((v,j)=>j===i?{...v,text:e.target.value}:v)})} onBlur={()=>save(data)}/>
       <input placeholder={label("Responsável","Owner")} value={x.owner} onChange={e=>setData({...data,items:data.items.map((v,j)=>j===i?{...v,owner:e.target.value}:v)})} onBlur={()=>save(data)}/>
       <blockquote>{x.quote}</blockquote>
+      {evidence(x.quote)}
+      <button aria-pressed={!!x.confirmed} onClick={()=>edit(i,{confirmed:!x.confirmed})}>{x.confirmed?label("Confirmado ✓","Confirmed ✓"):label("Confirmar","Confirm")}</button>
+      <button onClick={()=>setQuestion(label("Qual é o contexto de ","What is the context of ")+x.text+"?")}>{label("Preparar pergunta","Prepare question")}</button>
       {suggest&&!transcript.includes(x.quote)&&<small>{label("Confira a citação. Ela mudou na transcrição final.","Check this quote against the final transcript.")}</small>}
       <button onClick={()=>edit(i,{done:!x.done})}>{x.done?label("Reabrir","Reopen"):label("Resolver","Resolve")}</button>
       <button onClick={()=>edit(i,{hidden:true})}>{label("Descartar","Dismiss")}</button>
     </div>)}
-    {data.chat.map((x,i)=><div key={i}><b>{x.question}</b><p>{x.answer}</p><blockquote>{x.quote}</blockquote><small>{x.model} · {x.source}</small></div>)}
+    {data.chat.map((x,i)=><div key={i}><b>{x.question}</b><p>{x.answer}</p><blockquote>{x.quote}</blockquote>{x.source==="Meeting"&&evidence(x.quote)}<small>{x.model} · {x.source}</small></div>)}
     <label><input type="checkbox" checked={history} onChange={e=>setHistory(e.target.checked)}/>{label("Consultar outras reuniões locais","Search other local meetings")}</label>
     <button onClick={()=>invoke<[string,string][]>("documents").then(setDocs).catch(e=>setError(String(e)))}>{label("Selecionar documentos locais","Select local documents")}</button>
     {!!docs.length&&<button onClick={()=>setDocs([])}>{label("Remover","Remove")} · {docs.map(d=>d[0]).join(", ")}</button>}

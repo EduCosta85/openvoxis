@@ -426,6 +426,13 @@ impl Store {
             |r| Ok((r.get(0)?, elapsed(r.get(1)?, now))),
         )
     }
+    pub fn notes(&self, id: &str) -> Result<String> {
+        self.0.query_row(
+            "SELECT coalesce((SELECT notes FROM details WHERE id=?1),'')",
+            [id],
+            |r| r.get(0),
+        )
+    }
     pub fn append(&self, id: &str, line: &str) -> Result<()> {
         self.0.execute("INSERT INTO details(id,notes)VALUES(?1,?2) ON CONFLICT(id) DO UPDATE SET notes=trim(notes||char(10)||excluded.notes)",params![id,line])?;
         Ok(())
@@ -469,4 +476,15 @@ fn review_requires_new_consent_and_final_text() {
         db.put(&id, "assistant", value).unwrap();
         assert!(db.reviews().unwrap().is_empty());
     }
+}
+
+#[test]
+fn live_notes_preserve_independent_marks() {
+    let db = Store::open(Path::new(":memory:")).unwrap();
+    db.start(0).unwrap();
+    let (id, _) = db.current(100).unwrap();
+    assert_eq!(db.notes(&id).unwrap(), "");
+    db.append(&id, "[00:03] ★").unwrap();
+    db.append(&id, "[00:04] demo").unwrap();
+    assert_eq!(db.notes(&id).unwrap(), "[00:03] ★\n[00:04] demo");
 }

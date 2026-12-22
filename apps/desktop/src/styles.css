@@ -48,3 +48,8 @@ fieldset.fields {display:grid;min-width:0}
 .utterance.note { border-inline-start:4px solid #996c10; background:#fff4d4; }
 .utterance[aria-current="time"] { background:#135641; color:white; }
 .utterance:disabled { opacity:1; cursor:default; }
+.track { flex-wrap:wrap }
+.moment { display:flex;gap:6px;align-items:center;margin:5px 0;flex-wrap:wrap }
+.moment button { margin:0 }
+.moment .utterance { flex:1 1 280px;overflow-wrap:anywhere }
+.moment button:not(.utterance) { font-size:13px;padding:6px 9px;background:transparent;color:inherit;text-decoration:underline }

@@ -191,3 +191,55 @@ pub fn references(
     ranked.sort_by_key(|r| std::cmp::Reverse(r.0));
     Ok(ranked.into_iter().take(8).map(|(_, a, b)| (a, b)).collect())
 }
+
+#[tauri::command]
+pub fn active_notes(app: State<App>, id: String, note: Option<String>) -> Result<String, String> {
+    let db = app.0.lock().map_err(|_| "Storage unavailable")?;
+    let (current, at) = db.current(app.1.now_ms()).map_err(|e| e.to_string())?;
+    if id != current {
+        return Err("Recording ended".into());
+    }
+    if let Some(text) = note {
+        let text = text.trim();
+        if text.is_empty() || text.len() > 8192 {
+            return Err("Invalid note".into());
+        }
+        db.append(
+            &id,
+            &format!("[{:02}:{:02}] {text}", at / 60000, (at / 1000) % 60),
+        )
+        .map_err(|e| e.to_string())?;
+    }
+    db.notes(&id).map_err(|e| e.to_string())
+}
+
+#[tauri::command]
+pub fn reveal(app: State<App>, id: String, track: String) -> Result<(), String> {
+    let key = uuid::Uuid::parse_str(&id)
+        .map_err(|e| e.to_string())?
+        .to_string();
+    if !matches!(track.as_str(), "mic" | "system") {
+        return Err("Unknown track".into());
+    }
+    let dir = app.3.join(key);
+    let path = dir.join(format!("{track}.wav"));
+    if dir.is_symlink() || path.is_symlink() || !path.is_file() {
+        return Err("Track unavailable".into());
+    }
+    #[cfg(target_os = "macos")]
+    let result = std::process::Command::new("/usr/bin/open")
+        .arg("-R")
+        .arg(path)
+        .spawn();
+    #[cfg(target_os = "windows")]
+    let result = std::process::Command::new("explorer.exe")
+        .arg(format!("/select,{}", path.display()))
+        .spawn();
+    #[cfg(not(any(target_os = "macos", target_os = "windows")))]
+    let result = std::process::Command::new("xdg-open").arg(dir).spawn();
+    let mut process = result.map_err(|e| e.to_string())?;
+    std::thread::spawn(move || {
+        let _ = process.wait();
+    });
+    Ok(())
+}

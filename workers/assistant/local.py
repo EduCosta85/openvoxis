@@ -83,6 +83,7 @@ def respond(data, generate=run):
                   json.dumps({"transcript": part, "question": question,
                               "screens": str(data.get("screens", []))[:3000], "agenda": data.get("agenda", "")[:2000],
                               "glossary": data.get("glossary", "")[:2000],
+                              "reviewed_items": data.get("items", [])[:20],
                               "notes": data.get("notes", "")[:3000]}))
         parsed = generate(data["model"], prompt)
         if question:

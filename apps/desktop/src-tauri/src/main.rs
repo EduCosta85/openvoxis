@@ -132,10 +132,18 @@ fn tracks(app: State<App>, id: String) -> Vec<String> {
     if id.len() != 36 || !id.bytes().all(|b| b.is_ascii_hexdigit() || b == b'-') {
         return vec![];
     }
+    // The WAV can still be buffered when the UI first requests active sources.
+    let running = app
+        .2
+        .lock()
+        .is_ok_and(|state| state.as_ref().is_some_and(|(current, _)| current == &id));
     ["mic.wav", "system.wav"]
         .iter()
         .map(|name| app.3.join(&id).join(name))
-        .filter(|p| p.metadata().is_ok_and(|m| m.is_file() && m.len() > 44))
+        .filter(|p| {
+            p.metadata()
+                .is_ok_and(|m| m.is_file() && (running || m.len() > 44))
+        })
         .map(|p| p.to_string_lossy().into_owned())
         .collect()
 }
@@ -221,6 +229,8 @@ fn main() {
             media::import_files,
             media::remove_content,
             meeting::mark,
+            meeting::active_notes,
+            meeting::reveal,
             meeting::teams,
             meeting::documents,
             meeting::references,

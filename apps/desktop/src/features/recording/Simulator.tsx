@@ -68,6 +68,9 @@ export function Simulator() {
   useEffect(()=>{void voices().then(setProfiles).catch(e=>setWarning(String(e)))},[rows]);
   const [query,setQuery]=useState("");
   const [stars,setStars]=useState(false);
+  const [liveNote,setLiveNote]=useState("");
+  const [liveNotes,setLiveNotes]=useState("");
+  const [speaker,setSpeaker]=useState("");
   const [notesOnly,setNotesOnly]=useState(false);
   const [tag,setTag]=useState("");
   const [job,setJob]=useState("");
@@ -110,7 +113,7 @@ export function Simulator() {
     setReview("");
   }
   const tags=Array.from(new Set(rows.flatMap(row=>row.tags.split(",").map(x=>x.trim()).filter(Boolean)))).sort();
-  const past = rows.filter(row => row !== active && (!notesOnly||row.notes.trim()) && (!tag||row.tags.split(',').map(x=>x.trim()).includes(tag)) && (!stars || row.starred) &&
+  const past = rows.filter(row => row !== active && (!speaker||row.transcript.includes("] "+speaker+": ")) && (!notesOnly||row.notes.trim()) && (!tag||row.tags.split(',').map(x=>x.trim()).includes(tag)) && (!stars || row.starred) &&
     [row.title,row.notes,row.tags,showNames(row.transcript,profiles)].join(" ").toLowerCase().includes(query.trim().toLowerCase()));
 
   async function processQueue(){
@@ -168,7 +171,10 @@ export function Simulator() {
   useEffect(() => { document.documentElement.lang = lang; }, [lang]);
   useEffect(() => {
     if (!active) return;
-    setWarning("");setText("");
+    setWarning("");setText("");setLiveNotes(active.notes);setLiveNote("");
+    const notePoll=setInterval(()=>invoke<string>("active_notes",{id:active.id}).then(value=>{
+      if(!canceled)setLiveNotes(value);
+    }).catch(()=>{}),3000);
     const livePoll=setInterval(()=>invoke<[string,string]>("live_text").then(([result,warning])=>{
       if(canceled)return;
       setText(result);
@@ -187,14 +193,17 @@ export function Simulator() {
           }
         });
     }, 300);
-    return () => { canceled = true; clearInterval(livePoll); clearInterval(timer); clearInterval(poll); setLevels([]); };
+    return () => { canceled = true; clearInterval(notePoll);clearInterval(livePoll); clearInterval(timer); clearInterval(poll); setLevels([]); };
   }, [active]);
 
   useEffect(() => {
+    let stale=false;
     if (active) void invoke<string[]>("tracks",{id:active.id}).then(files => {
+      if(stale)return;
       setMic(files.some(f=>f.endsWith("mic.wav")));
       setSystem(files.some(f=>f.endsWith("system.wav")));
     });
+    return ()=>{stale=true};
   },[active]);
   const real = mic || system;
   return <main>
@@ -250,14 +259,25 @@ export function Simulator() {
     </section>
     {active&&real&&<div key={active.id}>
       <button onClick={()=>invoke<string>("mark").then(setWarning).catch(e=>setWarning(String(e)))}>★ {pt?"Marcar":"Mark"} · {/Mac/.test(navigator.platform)?"⌃⌥⌘M":"Ctrl+Alt+Shift+M"}</button>
+      <form className="filters" onSubmit={e=>{
+        e.preventDefault();
+        const note=liveNote;
+        if(note.trim())void invoke<string>("active_notes",{id:active.id,note}).then(saved=>{
+          setLiveNotes(saved);setLiveNote(current=>current===note?"":current);
+        }).catch(err=>setWarning(String(err)));
+      }}>
+        <input value={liveNote} maxLength={2000} onChange={e=>setLiveNote(e.target.value)} placeholder={pt?"Anotação neste instante":"Note at this moment"}/>
+        <button disabled={!liveNote.trim()}>{pt?"Salvar nota":"Save note"}</button>
+      </form>
+      {liveNotes&&<details><summary>{pt?"Notas e marcas":"Notes and marks"}</summary><pre>{liveNotes}</pre></details>}
       {warning&&<aside>{warning}</aside>}
       {text&&<pre className="live">{showNames(text,profiles)}</pre>}
       <Screens live id={active.id} pt={pt} at={(active.duration_ms+tick)/1000}/>
-      <Assistant key={active.id} id={active.id} pt={pt} transcript={showNames(text,profiles)} notes={active.notes}/>
+      <Assistant key={active.id} id={active.id} pt={pt} transcript={showNames(text,profiles)} notes={liveNotes}/>
     </div>}
     <Voices profiles={profiles} pt={pt} refresh={(p,merged)=>{
       setProfiles(p);
-      if(merged)void sessions("list").then(setRows);
+      if(merged){setSpeaker("");void sessions("list").then(setRows);}
     }}/>
     <div className="library-head"><h2>{t.history}</h2>
       <label><input type="checkbox" checked={importScreens} disabled={busy||!!active||!!job} onChange={e=>setImportScreens(e.target.checked)}/>{pt?"Incluir telas e OCR do Recorder":"Include Recorder screenshots and OCR"}</label>
@@ -283,7 +303,12 @@ export function Simulator() {
       <label><input type="checkbox" checked={stars} onChange={e=>setStars(e.target.checked)}/>{pt?"Favoritas":"Favorites"}</label>
       <label><input type="checkbox" checked={notesOnly} onChange={e=>setNotesOnly(e.target.checked)}/>{pt?"Com notas":"Has notes"}</label>
       <select value={tag} onChange={e=>setTag(e.target.value)}><option value="">{pt?"Todas as tags":"All tags"}</option>{tags.map(v=><option key={v}>{v}</option>)}</select>
-      <button onClick={()=>{setQuery("");setStars(false);setNotesOnly(false);setTag("")}}>{pt?"Limpar":"Clear"}</button>
+      {!!Object.keys(profiles).length&&<select value={speaker} onChange={e=>setSpeaker(e.target.value)}>
+        <option value="">{pt?"Todos os locutores":"All speakers"}</option>
+        {Object.entries(profiles).map(([id,name])=><option key={id} value={id}>{name} · {rows.filter(r=>r.transcript.includes("] "+id+": ")).length}</option>)}
+      </select>}
+      <span>{past.length} / {rows.length-(active?1:0)}</span>
+      <button onClick={()=>{setSpeaker("");setQuery("");setStars(false);setNotesOnly(false);setTag("")}}>{pt?"Limpar":"Clear"}</button>
     </div>
     {!busy && !past.length && <p>{t.empty}</p>}
     {past.map(row => <div key={row.id}><article>
@@ -339,6 +364,15 @@ function Tracks({row,pt,update,locked,remove,reviewing}:{reviewing:boolean;locke
   const [frames,setFrames]=useState<Frame[]>([]);
   const moments=useMemo(()=>opened?timeline(row.transcript,draft.notes,frames):[],[opened,row.transcript,draft.notes,frames]);
   const current=currentSpeech(moments,at);
+  const [find,setFind]=useState("");
+  const noteField=useRef<HTMLTextAreaElement>(null);
+  function annotate(seconds:number){
+    setDraft(prev=>({...prev,notes:prev.notes+(prev.notes?"\n":"")+"["+duration(seconds*1000)+"] "}));
+    requestAnimationFrame(()=>{const field=noteField.current;if(field){field.focus();field.setSelectionRange(field.value.length,field.value.length)}});
+  }
+  function copy(value:string){
+    navigator.clipboard.writeText(value).then(()=>setMessage(pt?"Copiado":"Copied")).catch(e=>setMessage(String(e)));
+  }
   const [scope,setScope]=useState("");
   async function erase(){
     pause();
@@ -381,6 +415,7 @@ function Tracks({row,pt,update,locked,remove,reviewing}:{reviewing:boolean;locke
     </div>}
     {paths.map((path,index)=><label className="track" key={path}>
       {path.endsWith("mic.wav") ? pt?"Microfone":"Microphone" : pt?"Sistema":"System"}
+      <button onClick={()=>invoke("reveal",{id,track:path.endsWith("mic.wav")?"mic":"system"}).catch(e=>setMessage(String(e)))}>{pt?"Mostrar arquivo":"Reveal file"}</button>
       <audio controls preload="metadata" ref={el=>{if(el)players.current[index]=el}}
         onTimeUpdate={e=>follow(e.currentTarget,index)}
         onPlay={()=>{if(!playing)anchor.current=index}}
@@ -391,14 +426,15 @@ function Tracks({row,pt,update,locked,remove,reviewing}:{reviewing:boolean;locke
     {!!paths.length&&!pending&&!locked&&<Retention key={row.transcript.length} id={id} pt={pt} onDeleted={()=>{pause();players.current=[];setPaths([])}}/>}
     {opened&&row.transcript&&!pending&&!locked&&<StageTimes id={id} pt={pt}/>}
     {opened&&<Screens onFrames={setFrames} id={id} pt={pt} at={at} jump={paths.length?t=>void play(t):undefined}/>}
-    {opened&&!reviewing&&<Assistant key={id} id={id} pt={pt} transcript={row.transcript} notes={draft.notes}
+    {opened&&!reviewing&&<Assistant jump={paths.length?t=>void play(t):undefined} key={id} id={id} pt={pt} transcript={row.transcript} notes={draft.notes}
       suggest={(title,tags)=>setDraft({...draft,title:title||draft.title,tags:tags||draft.tags})}/>}
     <div className="fields">
       <label>{pt?"Título":"Title"}<input value={draft.title} onChange={e=>setDraft({...draft,title:e.target.value})}/></label>
       <label>Tags<input value={draft.tags} onChange={e=>setDraft({...draft,tags:e.target.value})}/></label>
-      <label>{pt?"Anotações":"Notes"}<textarea value={draft.notes} onChange={e=>setDraft({...draft,notes:e.target.value})}/></label>
+      <label>{pt?"Anotações":"Notes"}<textarea ref={noteField} value={draft.notes} onChange={e=>setDraft({...draft,notes:e.target.value})}/></label>
       <label><input type="checkbox" checked={draft.starred} onChange={e=>setDraft({...draft,starred:e.target.checked})}/>{pt?"Favorita":"Favorite"}</label>
     </div>
+    {!!draft.notes&&<button onClick={()=>copy(draft.notes)}>{pt?"Copiar notas":"Copy notes"}</button>}
     <button disabled={pending} onClick={()=>submit(false)}>{pt?"Salvar":"Save"}</button>
     {!!paths.length && <button disabled={pending||locked} onClick={()=>submit(true)}>{pt?"Transcrever localmente":"Transcribe locally"}</button>}
     <div className="filters">
@@ -418,10 +454,14 @@ function Tracks({row,pt,update,locked,remove,reviewing}:{reviewing:boolean;locke
     </>}
     {!!moments.length&&<section>
       <h3>{pt?"Linha do tempo":"Timeline"}</h3>
-      {moments.map((m,index)=>m.kind==="screen"?
+      <input type="search" placeholder={pt?"Buscar nas falas, notas e telas":"Find speech, notes and screens"} value={find} onChange={e=>setFind(e.target.value)}/>
+      {moments.map((m,index)=>!(m.kind==="screen"?m.frame.text+" "+(m.frame.description||""):m.line).toLowerCase().includes(find.trim().toLowerCase())?null:m.kind==="screen"?
         <ScreenCard key={index} frame={m.frame} pt={pt} jump={paths.length?t=>void play(t):undefined}/>:
-        <button key={index} className={"utterance "+m.kind} aria-current={current===index?"time":undefined}
-          disabled={!paths.length} onClick={()=>void play(m.at)}>{m.kind==="note"?"★ ":""}{m.line}</button>)}
+        <div key={index} className="moment"><button className={"utterance "+m.kind} aria-current={current===index?"time":undefined}
+          disabled={!paths.length} onClick={()=>void play(m.at)}>{m.kind==="note"?"★ ":""}{m.line}</button>
+          <button onClick={()=>copy(m.line)}>{pt?"Copiar":"Copy"}</button>
+          {m.kind==="speech"&&<button onClick={()=>annotate(m.at)}>{pt?"Anotar":"Add note"}</button>}
+        </div>)}
     </section>}
   </details>;
 }
