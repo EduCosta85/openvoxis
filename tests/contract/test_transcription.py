@@ -61,3 +61,12 @@ class Transcription(unittest.TestCase):
         transcript(model, [Path("mic.wav")], durations=durations)
         self.assertGreaterEqual(durations["decode"],0)
         self.assertNotIn("voices",durations)
+
+    def test_revisions_keep_channel_for_echo_and_use_temporary_labels(self):
+        from workers.transcription.live import identify, preview
+        voices = Mock(new={"voice-new": []})
+        voices.label.side_effect = ["voice-new","voice-known","voice-new"]
+        revised = [(1,"mic","a"),(2,"mic","b"),(3,"mic","c")]
+        turns = identify(voices,Path("mic.wav"),revised,[2,3,4],{})
+        self.assertEqual([name for _,name,_ in preview({"mic":turns})],["#1","voice-known","#1"])
+        self.assertEqual([source for _,source,_,_ in turns],["mic"]*3)

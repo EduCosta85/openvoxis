@@ -60,6 +60,7 @@ fn sessions(
                                     &app.3.join(&session.id),
                                     &lang,
                                     &options.unwrap_or_default(),
+                                    &db,
                                 )
                             }
                         }

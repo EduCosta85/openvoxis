@@ -168,7 +168,11 @@ export function Simulator() {
   useEffect(() => {
     if (!active) return;
     setWarning("");setText("");
-    const livePoll=setInterval(()=>invoke<string>("live_text").then(setText).catch(e=>setWarning(String(e))),1500);
+    const livePoll=setInterval(()=>invoke<[string,string]>("live_text").then(([result,warning])=>{
+      if(canceled)return;
+      setText(result);
+      if(warning)setWarning(pt?"Vozes ao vivo indisponíveis. Exibindo os canais de áudio.":"Live speaker identification unavailable. Showing audio channels.");
+    }).catch(e=>setWarning(String(e))),1500);
     const start = performance.now();
     const timer = setInterval(() => setTick(performance.now() - start), 200);
     let canceled = false;
@@ -242,9 +246,9 @@ export function Simulator() {
     {active&&real&&<div key={active.id}>
       <button onClick={()=>invoke<string>("mark").then(setWarning).catch(e=>setWarning(String(e)))}>★ {pt?"Marcar":"Mark"} · {/Mac/.test(navigator.platform)?"⌃⌥⌘M":"Ctrl+Alt+Shift+M"}</button>
       {warning&&<aside>{warning}</aside>}
-      {text&&<pre className="live">{text}</pre>}
+      {text&&<pre className="live">{showNames(text,profiles)}</pre>}
       <Screens live id={active.id} pt={pt} at={(active.duration_ms+tick)/1000}/>
-      <Assistant key={active.id} id={active.id} pt={pt} transcript={text} notes={active.notes}/>
+      <Assistant key={active.id} id={active.id} pt={pt} transcript={showNames(text,profiles)} notes={active.notes}/>
     </div>}
     <Voices profiles={profiles} pt={pt} refresh={(p,merged)=>{
       setProfiles(p);

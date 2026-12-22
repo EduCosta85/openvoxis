@@ -1,16 +1,19 @@
 use super::*;
-use std::io::{BufRead, BufReader};
+use std::io::{BufRead, BufReader, Write};
 use std::process::{Child, Command, Stdio};
 use std::sync::Arc;
 
 #[derive(Default)]
 pub struct Live {
     child: Option<Child>,
+    sender: Option<std::sync::mpsc::Sender<()>>,
     latest: Arc<Mutex<String>>,
     problem: Option<String>,
+    warning: Arc<Mutex<String>>,
 }
 impl Live {
     pub fn stop(&mut self) {
+        self.sender = None;
         if let Some(mut child) = self.child.take() {
             drop(child.stdin.take());
             std::thread::spawn(move || {
@@ -25,11 +28,18 @@ impl Live {
             });
         }
         self.latest = Arc::default();
+        self.warning = Arc::default();
         self.problem = None;
     }
-    pub fn start(&mut self, dir: &std::path::Path, language: &str, options: &serde_json::Value) {
+    pub fn start(
+        &mut self,
+        dir: &std::path::Path,
+        language: &str,
+        options: &serde_json::Value,
+        db: &Store,
+    ) {
         self.stop();
-        if let Err(e) = self.spawn(dir, language, options) {
+        if let Err(e) = self.spawn(dir, language, options, db) {
             self.problem = Some(e)
         }
     }
@@ -38,6 +48,7 @@ impl Live {
         dir: &std::path::Path,
         language: &str,
         options: &serde_json::Value,
+        db: &Store,
     ) -> Result<(), String> {
         let root = dir
             .parent()
@@ -47,6 +58,22 @@ impl Live {
         let model = models::resolve(root, true)?;
         let mut cmd = Command::new(python);
         speech_settings(&mut cmd, options);
+        let mut bank = serde_json::Map::new();
+        if options["liveVoices"] == true {
+            cmd.env("OPENVOXIS_LIVE_VOICES", "1")
+                .env("OPENVOXIS_VOICE_CACHE", root.join("live-models"));
+            if models::managed(root) {
+                cmd.env_remove("OPENVOXIS_VOICES");
+            }
+            for (id, _, vectors) in db.voices().map_err(|e| e.to_string())? {
+                bank.insert(
+                    id,
+                    serde_json::from_str(&vectors).map_err(|e| e.to_string())?,
+                );
+            }
+        } else {
+            cmd.env_remove("OPENVOXIS_LIVE_VOICES");
+        }
         let mut child = cmd
             .env("HF_HUB_OFFLINE", "1")
             .env("OPENVOXIS_LANGUAGE", language)
@@ -54,6 +81,8 @@ impl Live {
                 "-I",
                 "-c",
                 concat!(
+                    include_str!("../../../../workers/speakers/identify.py"),
+                    "\n",
                     include_str!("../../../../workers/transcription/echo.py"),
                     "\n",
                     include_str!("../../../../workers/transcription/live.py")
@@ -72,10 +101,28 @@ impl Live {
             .spawn()
             .map_err(|e| e.to_string())?;
         let stdout = child.stdout.take().unwrap();
+        if options["liveVoices"] == true {
+            let mut stdin = child.stdin.take().unwrap();
+            let payload = serde_json::Value::Object(bank).to_string();
+            let (tx, rx) = std::sync::mpsc::channel();
+            self.sender = Some(tx);
+            std::thread::spawn(move || {
+                if writeln!(stdin, "{payload}").is_ok() {
+                    let _ = rx.recv();
+                }
+            });
+        }
         self.child = Some(child);
+        let warning = self.warning.clone();
         let latest = self.latest.clone();
         std::thread::spawn(move || {
             for line in BufReader::new(stdout).lines().map_while(Result::ok) {
+                if line == "VOICE_UNAVAILABLE" {
+                    if let Ok(mut w) = warning.lock() {
+                        *w = "VOICE_UNAVAILABLE".into()
+                    }
+                    continue;
+                }
                 if let Ok(turns) = serde_json::from_str::<Vec<(f64, String, String)>>(&line) {
                     let text = turns
                         .into_iter()
@@ -99,7 +146,7 @@ impl Drop for Live {
     }
 }
 #[tauri::command]
-pub fn live_text(app: State<App>) -> Result<String, String> {
+pub fn live_text(app: State<App>) -> Result<(String, String), String> {
     let mut live = app.4.lock().map_err(|_| "Live worker unavailable")?;
     if let Some(e) = &live.problem {
         return Err(e.clone());
@@ -114,5 +161,10 @@ pub fn live_text(app: State<App>) -> Result<String, String> {
         .lock()
         .map_err(|_| "Live text unavailable")?
         .clone();
-    Ok(result)
+    let warning = live
+        .warning
+        .lock()
+        .map_err(|_| "Live status unavailable")?
+        .clone();
+    Ok((result, warning))
 }
