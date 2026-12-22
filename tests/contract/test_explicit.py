@@ -35,3 +35,39 @@ class ExplicitEvidence(unittest.TestCase):
         self.assertIn("Private design",prompts[-1])
         self.assertEqual(out["consulted"],["guide"])
         self.assertFalse(out["items"])
+
+    def test_recover_explicit_commitments_but_not_conditional_promises(self):
+        transcript = "\n".join([
+            "[00:01] mic: Vou enviar o contrato.",
+            "[00:02] Jo: We agreed to change the date.",
+            "[00:03] Sam: I'll review the logs if the test fails.",
+            "[00:04] Sam: Vou testar se der tempo.",
+            "[00:05] Jo: We did not agree to change the price.",
+            "[00:06] mic: Fico responsável pela ata.",
+        ])
+        out = respond(dict(model="test",language="Portuguese",transcript=transcript),lambda *_:{})
+        self.assertEqual([item["kind"] for item in out["items"]],["task","decision","task"])
+        self.assertTrue(all(not item["owner"] and item["quote"] in transcript for item in out["items"]))
+
+    def test_literal_fallback_does_not_duplicate_model_evidence(self):
+        quote="We agreed to record the vote."
+        generated=dict(kind="decision",text="Record vote",quote=quote)
+        result=respond(dict(model="test",language="English",transcript="[00:10] Sam: "+quote),
+                       lambda *_:dict(items=[generated]))
+        self.assertEqual(len(result["items"]),1)
+
+    def test_bilingual_benchmark_separates_live_and_combined_results(self):
+        from workers.assistant.benchmark import benchmark
+        from pathlib import Path
+        import json
+        cases=json.loads((Path(__file__).parents[1]/"fixtures"/"bilingual.json").read_text(encoding="utf8"))
+        def run(text,model,language,speed):
+            self.assertIn(language,{"Portuguese","English"})
+            self.assertEqual(speed,0)
+            case=next(c for c in cases if c["transcript"]==text)
+            return [dict(label,quote=label["text"],phase="final" if i else "live")
+                    for i,label in enumerate(case["labels"])]
+        scores=benchmark(cases,"fixture",run)
+        self.assertEqual(scores["all/live"]["matched"],6)
+        self.assertEqual(scores["all/combined"]["matched"],24)
+        self.assertEqual(scores["Portuguese/combined"]["recall"],1)

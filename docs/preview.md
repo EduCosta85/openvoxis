@@ -11,3 +11,5 @@ On macOS 14.2 or newer, use the build matching your processor. Extract the inner
 5. Check the audio retention date. Recordings and transcripts are stored locally in plaintext. Deleting screenshots preserves extracted text. Deleting audio leaves the transcript and does not erase the voice library.
 
 Report your OS, processor, package commit and reproducible steps without attaching real meeting data or keys. These builds expire from Actions after seven days and are not GitHub releases.
+
+The packaging workflow uses a clean GitHub-hosted runner. It installs the NSIS package on Windows or extracts the ZIP on macOS, starts the packaged application, creates a synthetic interrupted recording with a stale WAV header, restarts the application and checks the recovered duration, header and empty queue. This check runs without meeting content or access to a physical microphone. Device and Teams checks still require interactive testing.

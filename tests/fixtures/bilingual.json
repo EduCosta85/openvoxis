@@ -1,0 +1,158 @@
+[
+  {
+    "language": "Portuguese",
+    "transcript": "[00:00] Ada: A entrega de relatórios está atrasada.\n[00:13] Beto: Ficou decidido que o piloto começa na terça-feira.\n[00:26] Ada: Vou enviar o convite hoje.\n[00:39] Beto: Alguém ainda precisa de acesso ao painel?",
+    "labels": [
+      {
+        "text": "A entrega de relatórios está atrasada.",
+        "at": 0,
+        "kind": "topic"
+      },
+      {
+        "text": "Ficou decidido que o piloto começa na terça-feira.",
+        "at": 13,
+        "kind": "decision"
+      },
+      {
+        "text": "Vou enviar o convite hoje.",
+        "at": 26,
+        "kind": "task"
+      },
+      {
+        "text": "Alguém ainda precisa de acesso ao painel?",
+        "at": 39,
+        "kind": "question"
+      }
+    ]
+  },
+  {
+    "language": "English",
+    "transcript": "[00:00] Ada: We are discussing the installer packaging.\n[00:13] Beto: We agreed to support the Mac first.\n[00:26] Ada: I'll test the new version this week.\n[00:39] Beto: What happens when the microphone disconnects?",
+    "labels": [
+      {
+        "text": "We are discussing the installer packaging.",
+        "at": 0,
+        "kind": "topic"
+      },
+      {
+        "text": "We agreed to support the Mac first.",
+        "at": 13,
+        "kind": "decision"
+      },
+      {
+        "text": "I'll test the new version this week.",
+        "at": 26,
+        "kind": "task"
+      },
+      {
+        "text": "What happens when the microphone disconnects?",
+        "at": 39,
+        "kind": "question"
+      }
+    ]
+  },
+  {
+    "language": "Portuguese",
+    "transcript": "[00:00] Ada: Hoje estamos discutindo os custos do suporte.\n[00:13] Beto: Decidimos manter o contrato atual.\n[00:26] Ada: Eu vou revisar as faturas amanhã.\n[00:39] Beto: Quem confirma o orçamento?",
+    "labels": [
+      {
+        "text": "Hoje estamos discutindo os custos do suporte.",
+        "at": 0,
+        "kind": "topic"
+      },
+      {
+        "text": "Decidimos manter o contrato atual.",
+        "at": 13,
+        "kind": "decision"
+      },
+      {
+        "text": "Eu vou revisar as faturas amanhã.",
+        "at": 26,
+        "kind": "task"
+      },
+      {
+        "text": "Quem confirma o orçamento?",
+        "at": 39,
+        "kind": "question"
+      }
+    ]
+  },
+  {
+    "language": "English",
+    "transcript": "[00:00] Ada: Our main topic is accessibility.\n[00:13] Beto: We decided to keep keyboard shortcuts.\n[00:26] Ada: I will prepare a list of accessibility changes.\n[00:39] Beto: Can we publish the guide now?",
+    "labels": [
+      {
+        "text": "Our main topic is accessibility.",
+        "at": 0,
+        "kind": "topic"
+      },
+      {
+        "text": "We decided to keep keyboard shortcuts.",
+        "at": 13,
+        "kind": "decision"
+      },
+      {
+        "text": "I will prepare a list of accessibility changes.",
+        "at": 26,
+        "kind": "task"
+      },
+      {
+        "text": "Can we publish the guide now?",
+        "at": 39,
+        "kind": "question"
+      }
+    ]
+  },
+  {
+    "language": "Portuguese",
+    "transcript": "[00:00] Ada: A equipe está discutindo o treinamento.\n[00:13] Beto: Vamos utilizar duas salas, está decidido.\n[00:26] Ada: Fico responsável por imprimir os manuais.\n[00:39] Beto: Qual é o endereço da segunda sala?",
+    "labels": [
+      {
+        "text": "A equipe está discutindo o treinamento.",
+        "at": 0,
+        "kind": "topic"
+      },
+      {
+        "text": "Vamos utilizar duas salas, está decidido.",
+        "at": 13,
+        "kind": "decision"
+      },
+      {
+        "text": "Fico responsável por imprimir os manuais.",
+        "at": 26,
+        "kind": "task"
+      },
+      {
+        "text": "Qual é o endereço da segunda sala?",
+        "at": 39,
+        "kind": "question"
+      }
+    ]
+  },
+  {
+    "language": "English",
+    "transcript": "[00:00] Ada: Our topic for today is onboarding.\n[00:13] Beto: We have decided to postpone the launch.\n[00:26] Ada: I can take care of the webinar.\n[00:39] Beto: Which day works best for everyone?",
+    "labels": [
+      {
+        "text": "Our topic for today is onboarding.",
+        "at": 0,
+        "kind": "topic"
+      },
+      {
+        "text": "We have decided to postpone the launch.",
+        "at": 13,
+        "kind": "decision"
+      },
+      {
+        "text": "I can take care of the webinar.",
+        "at": 26,
+        "kind": "task"
+      },
+      {
+        "text": "Which day works best for everyone?",
+        "at": 39,
+        "kind": "question"
+      }
+    ]
+  }
+]

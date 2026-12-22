@@ -50,11 +50,34 @@ def explicit_kind(quote):
     speech = re.sub(r"^(?:\[\d+:\d+\]\s*)?[^:\n]{1,64}:\s+", "", quote).strip().casefold()
     if speech.endswith("?"):
         return "question"
+    if re.search(r"\b(if|unless|maybe|perhaps|se|caso|talvez|desde que)\b", speech):
+        return "topic"
+    if re.match(r"(?:i(?:['’]m| am) responsible for|(?:eu )?fico responsável (?:por|pelo|pela))\s+\w", speech):
+        return "task"
     if re.match(r"(?:we (?:have )?(?:decided|agreed) to|(?:nós )?decidimos|ficou decidido que)\s+\w", speech):
         return "decision"
     if re.match(r"(?:(?:i will|i['’]ll) (?:send|share|prepare|update|review|check|write|create|schedule|test)|(?:eu )?vou (?:enviar|compartilhar|preparar|atualizar|revisar|verificar|escrever|criar|agendar|testar))\b", speech):
         return "task"
     return "topic"
+
+
+def complete_explicit(items, part):
+    """Recover short, explicit statements. Do not assign owners from channel labels."""
+    for line in part.splitlines():
+        if len(items) >= 12:
+            break
+        turn = re.fullmatch(r"\[\d+:\d+\]\s+([^:\n]{1,64}:\s+([^.!?\n]{5,220}[.!?]?))\s*", line)
+        if not turn or any(i["quote"] in line for i in items):
+            continue
+        text = turn[2].strip()
+        kind = explicit_kind(text)
+        if kind == "topic" and not re.match(
+            r"^(?:our (?:main )?topic (?:today |for today )?is|we are discussing|"
+            r"(?:hoje )?estamos discutindo|o (?:assunto|tema) (?:de hoje )?é)\s+\w",
+            text.casefold()
+        ):
+            continue
+        items.append(dict(kind=kind, text=text, quote=turn[1], owner=""))
 
 
 def verified(items, transcript):
@@ -162,11 +185,7 @@ def respond(data, generate=run):
             result["title"] = result["title"] or str(parsed.get("title") or "")[:150]
             result["tags"].extend(str(x) for x in parsed.get("tags", []) if isinstance(x, str))
             checked = list(verified(parsed.get("items", []), part))
-            # Preserve short direct questions omitted by small local models.
-            for line in part.splitlines():
-                match = re.fullmatch(r"\[\d+:\d+\]\s+[^:]{1,64}:\s+([^.!?]{5,220}\?)\s*", line)
-                if match and len(checked) < 12 and not any(i["quote"] in line for i in checked):
-                    checked.append(dict(kind="question", text=match[1], quote=line.split("]",1)[1].strip(), owner=""))
+            complete_explicit(checked, part)
             result["items"].extend(checked)
     result["tags"] = list(dict.fromkeys(result["tags"]))[:10]
     return result
