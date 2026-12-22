@@ -28,6 +28,7 @@ export function Simulator() {
   const [language,setLanguage]=useState("");
   const [text,setText]=useState("");
   const [warning,setWarning]=useState("");
+  const [acoustic,setAcoustic]=useState(false);
   const [mic,setMic] = useState(false);
   const [input,setInput]=useState(localStorage.getItem("microphone")||"");
   const [devices,setDevices]=useState<[string,string][]>([]);
@@ -150,7 +151,7 @@ export function Simulator() {
   async function run(action: "start" | "stop" | "list") {
     setBusy(true);
     try {
-      const data=await sessions(action, active?.id, mic, system, live, language, devices.some(([id])=>id===input)?input:"");
+      const data=await sessions(action, active?.id, mic, system, live, language, devices.some(([id])=>id===input)?input:"",acoustic);
       capturing.current=data.some(r=>r.status==="running");
       setRows(data);
       if(!data.some(r=>r.status==="running"))void processQueue();
@@ -226,7 +227,11 @@ export function Simulator() {
           <option value="">{pt?"Automático":"Auto"}</option><option value="pt">Português</option><option value="en">English</option>
         </select></>}
       </fieldset>
-        {mic&&<select aria-label={pt?"Microfone":"Microphone"} disabled={busy||switching} value={input} onFocus={refreshInputs} onChange={e=>void chooseInput(e.target.value)}>
+        {mic&&/Mac/.test(navigator.platform)&&<label>
+          <input type="checkbox" disabled={busy||!!active||!!input} checked={acoustic} onChange={e=>setAcoustic(e.target.checked)}/>
+          {pt?"Redução de eco do macOS · exige microfone padrão e pode reduzir o volume dos outros aplicativos":"macOS voice processing · requires default input and may lower other apps’ volume"}
+        </label>}
+        {mic&&<select aria-label={pt?"Microfone":"Microphone"} disabled={busy||switching||acoustic} value={input} onFocus={refreshInputs} onChange={e=>void chooseInput(e.target.value)}>
           <option value="">{pt?"Padrão do sistema":"System default"}</option>
           {devices.map(([id,name])=><option key={id} value={id}>{name}</option>)}
           {input&&!devices.some(([id])=>id===input)&&<option value={input}>{active?(pt?"Ausente · confira o medidor":"Missing · check meter"):(pt?"Ausente · usando padrão":"Missing · using default")}</option>}

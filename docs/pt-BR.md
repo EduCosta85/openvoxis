@@ -52,3 +52,7 @@ Em Vozes, silêncio e eco, ative Identificar vozes ao vivo para usar o banco loc
 Na gravação, selecione a janela da chamada e marque a opção do Teams antes de iniciar as capturas. O OpenVoxis consulta sinais de acessibilidade em português e inglês, como o controle de parar de compartilhar e o nome de quem está apresentando. O modo aguarda um sinal antes da primeira captura e registra transições na linha do tempo. No Mac, requer Acessibilidade e Gravação de Tela. Se o Teams ocultar os controles ou alterar os rótulos, pode haver falhas de detecção.
 
 O aplicativo salva a janela selecionada inteira, inclusive conversas visíveis nela. Ao apresentar outra janela, o conteúdo pode não aparecer na janela da chamada. Verifique as miniaturas e interrompa antes de exibir algo sensível.
+
+## Redução acústica de eco no Mac
+
+Com o microfone padrão selecionado, ative a redução de eco antes da gravação. Ela usa o processamento de voz do macOS e pode reduzir o volume de outros aplicativos. Não permite escolher outro microfone durante a sessão. Se o processamento de voz falhar, confira o medidor. A trilha de sistema continua quando disponível. O filtro de frases duplicadas é independente dessa opção.

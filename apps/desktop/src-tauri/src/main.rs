@@ -48,6 +48,7 @@ fn sessions(
                     mic == Some(true),
                     system == Some(true),
                     input.as_deref(),
+                    mic == Some(true) && options.as_ref().is_some_and(|o| o["acoustic"] == true),
                 ) {
                     Ok(capture) => {
                         db.enqueue(&session.id).map_err(|e| e.to_string())?;

@@ -9,3 +9,6 @@ publish = false
 cpal = "0.18.2"
 hound = "3.5"
 meeting-core.workspace = true
+
+[build-dependencies]
+cc = "1"

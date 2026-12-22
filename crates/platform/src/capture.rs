@@ -22,8 +22,13 @@ fn err(e: impl std::fmt::Display) -> String {
     e.to_string()
 }
 
+#[cfg(target_os = "macos")]
+#[path = "voice.rs"]
+mod voice;
+
 struct Track {
-    stream: Option<cpal::Stream>,
+    acoustic: bool,
+    stream: Option<Box<dyn Send>>,
     output: bool,
     muted: Arc<AtomicBool>,
     sender: std::sync::mpsc::SyncSender<Block>,
@@ -35,14 +40,26 @@ struct Track {
 }
 pub struct Capture(Vec<Track>, Instant, Option<String>);
 impl Capture {
-    pub fn open(dir: &Path, mic: bool, system: bool, input: Option<&str>) -> Result<Self> {
+    pub fn open(
+        dir: &Path,
+        mic: bool,
+        system: bool,
+        input: Option<&str>,
+        acoustic: bool,
+    ) -> Result<Self> {
+        if acoustic && mic && input.is_some_and(|s| !s.is_empty()) {
+            return Err("Voice processing requires the default microphone".into());
+        }
+        if acoustic && !cfg!(target_os = "macos") {
+            return Err("Voice processing requires macOS".into());
+        }
         std::fs::create_dir_all(dir).map_err(err)?;
         let start = Instant::now();
         let mut tracks = Self(Vec::new(), start, input.map(str::to_owned));
         for (enabled, output, name) in [(mic, false, "mic.wav"), (system, true, "system.wav")] {
             if enabled {
                 tracks.0.push(
-                    track(&dir.join(name), output, start, input)
+                    track(&dir.join(name), output, start, input, acoustic && !output)
                         .map_err(|e| format!("{name}: {e}"))?,
                 )
             }
@@ -56,6 +73,9 @@ impl Capture {
             .iter_mut()
             .find(|track| !track.output)
             .ok_or("Microphone is disabled")?;
+        if t.acoustic {
+            return Err("Voice processing follows the system microphone".into());
+        }
         let gate = Arc::new(AtomicBool::new(false));
         let (stream, errors) = connect(
             false,
@@ -65,6 +85,7 @@ impl Capture {
             t.muted.clone(),
             t.peak.clone(),
             Some(gate.clone()),
+            false,
         )?;
         // The new device is running but cannot enqueue samples until the old stream drops.
         t.stream = Some(stream);
@@ -103,6 +124,7 @@ impl Capture {
                     t.muted.clone(),
                     t.peak.clone(),
                     None,
+                    t.acoustic,
                 ) {
                     Ok((stream, errors)) => {
                         t.stream = Some(stream);
@@ -175,7 +197,13 @@ fn partial_capture_requires_a_working_device() {
     assert!(validate_start([Some("mic")].into_iter()).is_err());
 }
 
-fn track(path: &Path, output: bool, start: Instant, input: Option<&str>) -> Result<Track> {
+fn track(
+    path: &Path,
+    output: bool,
+    start: Instant,
+    input: Option<&str>,
+    acoustic: bool,
+) -> Result<Track> {
     let (sender, rx) = sync_channel::<Block>(128);
     let muted = Arc::new(AtomicBool::new(false));
     let peak = Arc::new(AtomicU32::new(0));
@@ -187,6 +215,7 @@ fn track(path: &Path, output: bool, start: Instant, input: Option<&str>) -> Resu
         muted.clone(),
         peak.clone(),
         None,
+        acoustic,
     ) {
         Ok((stream, errors)) => (Some(stream), errors, None),
         Err(e) => (None, sync_channel(1).1, Some(e)),
@@ -203,6 +232,7 @@ fn track(path: &Path, output: bool, start: Instant, input: Option<&str>) -> Resu
     .map_err(err)?;
     let writer = thread::spawn(move || write(wav, rx));
     Ok(Track {
+        acoustic,
         stream,
         output,
         muted,
@@ -222,7 +252,14 @@ fn connect(
     muted: Arc<AtomicBool>,
     peak: Arc<AtomicU32>,
     gate: Option<Arc<AtomicBool>>,
-) -> Result<(cpal::Stream, std::sync::mpsc::Receiver<String>)> {
+    acoustic: bool,
+) -> Result<(Box<dyn Send>, std::sync::mpsc::Receiver<String>)> {
+    if acoustic {
+        #[cfg(target_os = "macos")]
+        return voice::open(start, tx, muted, peak);
+        #[cfg(not(target_os = "macos"))]
+        return Err("Voice processing unavailable".into());
+    }
     let host = cpal::default_host();
     let device = if output {
         host.default_output_device()
@@ -315,7 +352,7 @@ fn connect(
         )
         .map_err(err)?;
     stream.play().map_err(err)?;
-    Ok((stream, errors))
+    Ok((Box::new(stream), errors))
 }
 
 fn write<W: std::io::Write + std::io::Seek>(

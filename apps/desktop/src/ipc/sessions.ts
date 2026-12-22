@@ -12,8 +12,8 @@ export type Session = {
   started_ms: number;
 };
 
-export function sessions(action: "list" | "start" | "stop", id?: string, mic = false, system = false, live = false, language = "", input = "") {
-  return invoke<Session[]>("sessions", {action, id, mic, system, live, language, input,options:speechOptions()});
+export function sessions(action: "list" | "start" | "stop", id?: string, mic = false, system = false, live = false, language = "", input = "", acoustic=false) {
+  return invoke<Session[]>("sessions", {action, id, mic, system, live, language, input,options:{...speechOptions(),acoustic}});
 }
 
 export function speechOptions(){

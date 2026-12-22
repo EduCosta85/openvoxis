@@ -4,7 +4,7 @@ Each row describes a working path and its remaining acceptance criteria. CI comp
 
 | Area | Implemented path | Remaining for parity |
 | --- | --- | --- |
-| A01–A03 Audio | Two mono WAV writers, meters, source mute, saved input choice and mid-session microphone switching, partial startup and reconnection on error, silence for gaps and live and final text deduplication | Measure long-session drift, automatic rate changes, full duplex hardware, native echo cancellation |
+| A01–A03 Audio | Two mono WAV writers, meters, source mute, saved input choice and mid-session microphone switching, optional macOS AVAudioEngine voice processing, partial startup and reconnection on error, silence for gaps and live and final text deduplication | Measure long-session drift, automatic rate changes, full duplex hardware and acoustic cancellation quality |
 | A04–A05 Lifecycle | Teams input activity and window heuristics, in-app prompts, minimize during capture, PCM header recovery, restored duration and pending queue | Verify real Teams sharing, nonactivating panel, validate microphone ownership and test power loss |
 | T01–T04 Transcription | Isolated live process, rolling revisions, optional provisional speaker labels, final per-track language voting, fixed languages, separate live model, silence control, persistent queue pause, retry counters, batch import, timezone and date extraction | Stable IDs across overlapping speech, measured accuracy and latency |
 | V01–V02 Voices | Optional dual embeddings with adjustable similarity, persistent identities, rename, merge, preview from source audio and search | Validate multiple speakers, model compatibility, thresholds and audition playback on both platforms. No enrollment from real participants in automated tests |
