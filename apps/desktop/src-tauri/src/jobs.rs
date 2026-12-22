@@ -124,3 +124,27 @@ fn worker_output_and_termination() {
     timed.start -= Duration::from_secs(301);
     assert_eq!(timed.wait(spawn()).unwrap_err(), "Assistant timeout");
 }
+
+static TRANSCRIBING: AtomicBool = AtomicBool::new(false);
+pub struct Transcription;
+impl Transcription {
+    pub fn acquire() -> Result<Self, String> {
+        TRANSCRIBING
+            .compare_exchange(false, true, Ordering::AcqRel, Ordering::Acquire)
+            .map(|_| Self)
+            .map_err(|_| "Transcription already in progress".into())
+    }
+}
+impl Drop for Transcription {
+    fn drop(&mut self) {
+        TRANSCRIBING.store(false, Ordering::Release)
+    }
+}
+
+#[test]
+fn one_final_worker_at_a_time() {
+    let first = Transcription::acquire().unwrap();
+    assert!(Transcription::acquire().is_err());
+    drop(first);
+    assert!(Transcription::acquire().is_ok());
+}

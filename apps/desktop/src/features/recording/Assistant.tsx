@@ -5,10 +5,10 @@ import {useEffect,useState,useRef} from "react";
 type Item={kind:string;text:string;quote:string;owner:string;done?:boolean;hidden?:boolean};
 type Reply={source?:string;question:string;answer:string;quote:string;model:string};
 type Result={failed?:string[];counts?:Record<string,number>;items:Item[];title:string;tags:string[];answers:Reply[]};
-type Saved={reviewModel?:string;items:Item[];chat:Reply[];agenda:string;glossary:string};
+type Saved={background?:boolean;proposal?:Result;reviewModel?:string;items:Item[];chat:Reply[];agenda:string;glossary:string};
 const initial:Saved={items:[],chat:[],agenda:"",glossary:""};
 
-export function Assistant({id,pt,transcript,notes,suggest}:{id:string;pt:boolean;transcript:string;notes:string;suggest?:(title:string,tags:string)=>void}){
+export function Assistant({id,pt,transcript,notes,suggest,finish}:{finish?:(problem?:string)=>void;id:string;pt:boolean;transcript:string;notes:string;suggest?:(title:string,tags:string)=>void}){
  const [data,setData]=useState(initial);
  const [loaded,setLoaded]=useState(false);
  const [model,setModel]=useState(localStorage.getItem("ollama")||"");
@@ -42,20 +42,20 @@ export function Assistant({id,pt,transcript,notes,suggest}:{id:string;pt:boolean
      if(session!==active.current)return;
      if(s){
        const saved:Saved=JSON.parse(s);
-       setData(saved);
+       setData(saved);setProposal(saved.proposal);
        if(saved.reviewModel){
          setModel(saved.reviewModel);
-         setAuto(!suggest);
+         setAuto(!suggest&&!finish);
        }
      }
      setLoaded(true);
-   }).catch(e=>setError(String(e)));
+   }).catch(e=>{if(active.current===session){setError(String(e));finish?.(String(e))}});
    return ()=>{active.current++;cancel()};
  },[id]);
  async function save(next:Saved){
    setData(next);
    try{await invoke("extra",{id,key:"assistant",value:JSON.stringify(next)})}
-   catch(e){setError(String(e))}
+   catch(e){if(finish)throw e;setError(String(e))}
  }
  async function ask(q:string){
    if(job.current)return;
@@ -68,9 +68,10 @@ export function Assistant({id,pt,transcript,notes,suggest}:{id:string;pt:boolean
      const screens=JSON.parse(await invoke<string>("extra",{id,key:"screens"})||"[]")
        .map((f:{at:number;text:string;description?:string})=>[f.at,f.text,f.description||""]);
      const sources=q&&history?await invoke<[string,string][]>("references",{id,question:q}):[];
-     if(job.current!==key)return;
+     if(job.current!==key){if(active.current===session)finish?.();return;}
      const response=await invoke<Result>("assistant",{request:{job:key,model,git:!!q&&git,mcp:!!q&&mcp,sources:[...sources,...docs],question:q,transcript,notes,screens,language:pt?"Portuguese":"English",agenda:data.agenda,glossary:data.glossary}});
-     if(active.current!==session||job.current!==key)return;
+     if(active.current!==session)return;
+     if(job.current!==key){finish?.();return;}
      if(q){
        setGit(false);setMcp(false);
        setStatus([...Object.entries(response.counts||{}).map(([k,n])=>k+" · "+n),
@@ -82,19 +83,27 @@ export function Assistant({id,pt,transcript,notes,suggest}:{id:string;pt:boolean
        setProposal(response);
        const key=(item:Item)=>item.kind+"|"+item.quote.toLowerCase().replace(/\s+/g," ").trim();
        const seen=new Set(data.items.map(key));
-       await save({...data,reviewModel:suggest?undefined:data.reviewModel,items:[...data.items,...response.items.filter(x=>{if(seen.has(key(x)))return false;seen.add(key(x));return true})]});
+       await save({...data,proposal:response,background:suggest||finish?false:data.background,reviewModel:suggest||finish?undefined:data.reviewModel,items:[...data.items,...response.items.filter(x=>{if(seen.has(key(x)))return false;seen.add(key(x));return true})]});
      }
-   }catch(e){if(active.current===session)setError(job.current===key?String(e):label("Interrompido","Stopped"))}
+     finish?.();
+   }catch(e){
+     if(active.current===session){
+       const message=job.current===key?String(e):label("Interrompido","Stopped");
+       setError(message);finish?.(message)
+     }
+   }
    finally{
      if(job.current===key)job.current="";
      if(active.current===session)setBusy(false)
    }
  }
  useEffect(()=>{
-   if(!suggest||!loaded||busy||!transcript.trim()||!data.reviewModel||attempted.current)return;
+   if(!loaded||busy||attempted.current)return;
+   if(finish&&(!data.background||!data.reviewModel||!transcript.trim())){attempted.current=true;finish();return}
+   if(!finish&&(!suggest||data.background||!transcript.trim()||!data.reviewModel))return;
    attempted.current=true;
    void ask("");
- },[loaded,busy,transcript,data.reviewModel,suggest]);
+ },[loaded,busy,transcript,data.reviewModel,suggest,finish]);
  const pulse=useRef(()=>{});
  pulse.current=()=>{
    if(!auto||!loaded||!model)return;
@@ -122,6 +131,7 @@ export function Assistant({id,pt,transcript,notes,suggest}:{id:string;pt:boolean
    ].filter(Boolean).join("\n\n");
    try{await invoke("report",{content})}catch(e){setError(String(e))}
  }
+ if(finish)return <button disabled={!busy} onClick={cancel}>{label("Interromper revisão","Stop review")}</button>;
  return <details className="assistant">
    <summary>{label("Assistente e conversa","Assistant and chat")}</summary>
    <p>{label("Usa o Ollama deste computador. Escolha um modelo local instalado.","Uses Ollama on this computer. Choose an installed local model.")}</p>
@@ -135,9 +145,9 @@ export function Assistant({id,pt,transcript,notes,suggest}:{id:string;pt:boolean
     {!suggest&&<label><input type="checkbox" checked={auto} disabled={!model} onChange={e=>{
       const enabled=e.target.checked;
       setAuto(enabled);
-      void save({...data,reviewModel:enabled?model:undefined});
-    }}/>{label("Coletar novas falas a cada 30–90 segundos e revisar ao abrir a transcrição final","Collect new speech every 30–90 seconds and review on opening the final transcript")}</label>}
-    {suggest&&data.reviewModel&&<button onClick={()=>save({...data,reviewModel:undefined})}>{label("Desativar revisão pendente","Disable pending review")}</button>}
+      void save({...data,background:enabled,reviewModel:enabled?model:undefined});
+    }}/>{label("Coletar novas falas a cada 30–90 segundos e revisar em segundo plano após transcrever","Collect new speech every 30–90 seconds and review in the background after transcription")}</label>}
+    {suggest&&data.reviewModel&&<button onClick={()=>save({...data,background:false,reviewModel:undefined})}>{label("Desativar revisão pendente","Disable pending review")}</button>}
     <button disabled={!model||!transcript} onClick={()=>ask("")}>{label("Coletar tarefas, decisões e perguntas","Collect tasks, decisions and questions")}</button>
     {proposal&&suggest&&<button onClick={()=>suggest(proposal.title,proposal.tags.join(", "))}>{label("Usar sugestão","Use suggestion")} · {proposal.title} · {proposal.tags.join(", ")}</button>}
     {data.items.map((x,i)=>x.hidden?null:<div key={i}>

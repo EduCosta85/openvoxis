@@ -219,7 +219,8 @@ fn main() {
             meeting::documents,
             meeting::references,
             meeting::report,
-            pending,
+            queue_state,
+            reviews,
             extra
         ])
         .build(tauri::generate_context!())
@@ -257,6 +258,7 @@ async fn transcribe(
     id: String,
     options: Option<serde_json::Value>,
 ) -> Result<String, String> {
+    let _lease = jobs::Transcription::acquire()?;
     let paths = tracks(app.clone(), id.clone());
     if paths.is_empty() {
         return Err("No audio".into());
@@ -388,14 +390,21 @@ async fn transcribe(
 }
 
 #[tauri::command]
-fn pending(app: State<App>) -> Result<Vec<String>, String> {
-    let db = app.0.lock().map_err(|_| "Storage unavailable")?;
-    Ok(db
-        .pending()
-        .map_err(|e| e.to_string())?
-        .into_iter()
-        .filter(|id| db.completed(id).unwrap_or(false))
-        .collect())
+fn reviews(app: State<App>) -> Result<Vec<String>, String> {
+    app.0
+        .lock()
+        .map_err(|_| "Storage unavailable")?
+        .reviews()
+        .map_err(|e| e.to_string())
+}
+
+#[tauri::command]
+fn queue_state(app: State<App>) -> Result<Vec<(String, i64)>, String> {
+    app.0
+        .lock()
+        .map_err(|_| "Storage unavailable")?
+        .queue_state()
+        .map_err(|e| e.to_string())
 }
 
 #[tauri::command]

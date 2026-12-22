@@ -18,7 +18,7 @@ Em Telas, clique em Listar janelas visíveis, escolha uma janela e inicie as cap
 
 No assistente, marque Git para escolher a raiz de um repositório confiável. A busca lê a versão dos arquivos no índice. Os filtros podem deixar passar segredos. Para MCP, configure OPENVOXIS_MCP_PORT antes de iniciar o aplicativo e marque a opção de envio da pergunta. O servidor local recebe até 500 caracteres da pergunta e pode registrar ou encaminhar o conteúdo. Consulte os [detalhes de configuração](connectors.md). Citações e nomes de arquivos podem aparecer no histórico e no relatório exportado.
 
-Se ativar a coleta automática durante a gravação, a primeira abertura da reunião com a transcrição final dispara uma revisão usando o modelo escolhido. O assistente mantém as edições e descarta duplicatas pela categoria e pela citação normalizada. Se a revisão falhar, você pode tentar de novo pelo botão de coleta ou desativar a revisão pendente. Confira as citações sinalizadas antes de compartilhar o relatório.
+Se ativar a coleta automática durante a gravação, a revisão em segundo plano começa depois da transcrição final com o modelo escolhido. O aplicativo precisa estar aberto. As revisões pendentes voltam na próxima inicialização. Autorizações antigas continuam com a revisão apenas ao abrir a reunião. O assistente mantém as edições e descarta duplicatas pela categoria e pela citação normalizada. Se a revisão falhar, você pode tentar de novo pelo botão de coleta ou desativar a revisão pendente. Confira as citações sinalizadas antes de compartilhar o relatório.
 
 ## Configuração de modelos e vozes
 
@@ -37,3 +37,8 @@ Em Telas, informe um modelo visual instalado no Ollama local e clique em Descrev
 Em Diagnóstico local, escolha separadamente o modelo final e o modelo ao vivo. Sem uma escolha específica, o modo ao vivo usa o modelo final. Uma preferência ilegível gera um aviso. Restaure o padrão para voltar a usar a configuração de ambiente.
 
 Em Vozes, silêncio e eco, ajuste a pausa usada para dividir os trechos e a similaridade mínima exigida pelos dois modelos. Os padrões são 2 segundos e 0,55. O filtro textual remove frases simultâneas de cinco ou mais palavras iguais nos dois canais. Isso preserva o áudio original. O microfone selecionado pode ser trocado durante a gravação. Se o novo dispositivo não abrir, o aplicativo mantém a conexão anterior.
+
+
+## Fila de transcrição
+
+Pause a fila para concluir a reunião em processamento e adiar as seguintes. A pausa permanece após reiniciar. Retome pelo painel da fila. Depois de três tentativas, use Transcrever localmente nos detalhes da reunião. A fila de revisão do assistente é independente.

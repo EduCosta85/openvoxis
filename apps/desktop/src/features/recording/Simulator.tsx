@@ -72,16 +72,53 @@ export function Simulator() {
   const [job,setJob]=useState("");
   const [failures,setFailures]=useState<string[]>([]);
   const processing=useRef(false);
+  const [queued,setQueued]=useState<[string,number][]>([]);
+  const [paused,setPaused]=useState(localStorage.getItem("pause-transcription")==="true");
+  const pauseQueue=useRef(paused);
+  const capturing=useRef(false);
+  const refreshQueue=async()=>{
+    const entries=await invoke<[string,number][]>("queue_state");
+    setQueued(entries);
+    return entries;
+  };
+  function toggleQueue(){
+    const value=!paused;
+    pauseQueue.current=value;
+    setPaused(value);
+    localStorage.setItem("pause-transcription",String(value));
+    if(!value&&!active&&!review)void processQueue();
+  }
+  useEffect(()=>{
+    void refreshQueue().catch(e=>setError(String(e)));
+  },[rows]);
+  const [review,setReview]=useState("");
+  const tried=useRef(new Set<string>());
+  useEffect(()=>{
+    if(active||busy||job||review||!rows.length)return;
+    let stale=false;
+    invoke<string[]>("reviews").then(ids=>{
+      if(stale)return;
+      const next=ids.find(id=>!tried.current.has(id)&&rows.some(r=>r.id===id&&r.transcript.trim()));
+      if(next){tried.current.add(next);setReview(next)}
+    }).catch(e=>{if(!stale)setFailures(old=>[...old,String(e)])});
+    return ()=>{stale=true};
+  },[active,busy,job,review,rows]);
+  const reviewing=rows.find(row=>row.id===review);
+  function finishReview(problem?:string){
+    if(problem)setFailures(old=>[...old,review.slice(0,8)+" · "+problem]);
+    setReview("");
+  }
   const tags=Array.from(new Set(rows.flatMap(row=>row.tags.split(",").map(x=>x.trim()).filter(Boolean)))).sort();
   const past = rows.filter(row => row !== active && (!notesOnly||row.notes.trim()) && (!tag||row.tags.split(',').map(x=>x.trim()).includes(tag)) && (!stars || row.starred) &&
     [row.title,row.notes,row.tags,showNames(row.transcript,profiles)].join(" ").toLowerCase().includes(query.trim().toLowerCase()));
 
   async function processQueue(){
-    if(processing.current)return;
+    if(processing.current||pauseQueue.current||capturing.current)return;
     processing.current=true;
     try{
-      const ids=await invoke<string[]>("pending");
+      const ids=(await refreshQueue()).filter(([,tries])=>tries<3).map(([id])=>id);
       for(const [i,id] of ids.entries()){
+        if(pauseQueue.current||capturing.current)break;
         setJob((pt?"Transcrevendo ":"Transcribing ")+(i+1)+"/"+ids.length);
         try{
           const transcript=await invoke<string>("transcribe",{id,options:speechOptions()});
@@ -92,7 +129,10 @@ export function Simulator() {
         }
       }
     }catch(e){setFailures(prev=>[...prev,String(e)])}
-    finally{processing.current=false;setJob("")}
+    finally{
+      processing.current=false;setJob("");
+      void refreshQueue().catch(e=>setError(String(e)));
+    }
   }
 
   const [importScreens,setImportScreens]=useState(false);
@@ -111,6 +151,7 @@ export function Simulator() {
     setBusy(true);
     try {
       const data=await sessions(action, active?.id, mic, system, live, language, devices.some(([id])=>id===input)?input:"");
+      capturing.current=data.some(r=>r.status==="running");
       setRows(data);
       if(!data.some(r=>r.status==="running"))void processQueue();
       setTick(0);
@@ -213,7 +254,20 @@ export function Simulator() {
       <label><input type="checkbox" checked={importScreens} disabled={busy||!!active||!!job} onChange={e=>setImportScreens(e.target.checked)}/>{pt?"Incluir telas e OCR do Recorder":"Include Recorder screenshots and OCR"}</label>
       <button disabled={busy||!!active||!!job} onClick={importFiles}>{pt?"Importar arquivos":"Import files"}</button>
     </div>
+    {(!!queued.length||paused||!!job)&&<section>
+      <h3>{pt?"Fila de transcrição":"Transcription queue"} · {queued.length}</h3>
+      <button disabled={!!review} onClick={toggleQueue}>{paused?(pt?"Retomar fila":"Resume queue"):job?(pt?"Pausar após esta reunião":"Pause after this meeting"):(pt?"Pausar fila":"Pause queue")}</button>
+      {!paused&&!job&&<button disabled={!!active||!!review||busy||!queued.some(([,n])=>n<3)} onClick={()=>void processQueue()}>{pt?"Tentar pendentes":"Retry pending"}</button>}
+      {queued.map(([id,n])=>{
+        const entry=rows.find(r=>r.id===id);
+        return <p key={id}>{entry?.title||id.slice(0,8)} · {pt?"Tentativas":"Attempts"} {n}{n>=3&&(pt?" · Use Transcrever localmente nos detalhes":" · Use Transcribe locally in details")}</p>
+      })}
+    </section>}
     <p role="status">{job}</p>
+    {reviewing&&<aside>
+      <p role="status">{pt?"Revisando transcrição final":"Reviewing final transcript"} · {reviewing.title||review.slice(0,8)}</p>
+      <Assistant key={review} id={review} pt={pt} transcript={reviewing.transcript} notes={reviewing.notes} finish={finishReview}/>
+    </aside>}
     {!!failures.length&&<aside role="alert">{failures.map((f,i)=><p key={i}>{f}</p>)}<button onClick={()=>setFailures([])}>OK</button></aside>}
     <div className="filters">
       <input type="search" placeholder={pt?"Buscar nas reuniões":"Search meetings"} value={query} onChange={e=>setQuery(e.target.value)}/>
@@ -227,11 +281,11 @@ export function Simulator() {
       <time>{row.starred && "★ "}{row.title && row.title+" · "}{new Date(row.started_ms).toLocaleString(lang,{timeZone:zone||undefined})}</time>
       <span>{row.status === "interrupted" && !row.duration_ms ? "—" : duration(row.duration_ms)}</span>
       <b>{t[row.status]}</b>
-    </article><Tracks row={{...row,transcript:showNames(row.transcript,profiles)}} pt={pt} locked={!!job} remove={()=>setRows(prev=>prev.filter(r=>r.id!==row.id))} update={patch=>setRows(current=>current.map(item=>item.id===row.id?{...item,...patch}:item))}/></div>)}
+    </article><Tracks reviewing={review===row.id} row={{...row,transcript:showNames(row.transcript,profiles)}} pt={pt} locked={!!job||review===row.id||!!active} remove={()=>setRows(prev=>prev.filter(r=>r.id!==row.id))} update={patch=>setRows(current=>current.map(item=>item.id===row.id?{...item,...patch}:item))}/></div>)}
   </main>;
 }
 
-function Tracks({row,pt,update,locked,remove}:{locked:boolean;remove:()=>void;row:Session;pt:boolean;update:(patch:Partial<Session>)=>void}) {
+function Tracks({row,pt,update,locked,remove,reviewing}:{reviewing:boolean;locked:boolean;remove:()=>void;row:Session;pt:boolean;update:(patch:Partial<Session>)=>void}) {
   const {id}=row;
   const players = useRef<HTMLAudioElement[]>([]);
   const [at,setAt]=useState(0);
@@ -327,7 +381,7 @@ function Tracks({row,pt,update,locked,remove}:{locked:boolean;remove:()=>void;ro
     </label>)}
     {!!paths.length&&!pending&&!locked&&<Retention key={row.transcript.length} id={id} pt={pt} onDeleted={()=>{pause();players.current=[];setPaths([])}}/>}
     {opened&&<Screens onFrames={setFrames} id={id} pt={pt} at={at} jump={paths.length?t=>void play(t):undefined}/>}
-    {opened&&<Assistant key={id} id={id} pt={pt} transcript={row.transcript} notes={draft.notes}
+    {opened&&!reviewing&&<Assistant key={id} id={id} pt={pt} transcript={row.transcript} notes={draft.notes}
       suggest={(title,tags)=>setDraft({...draft,title:title||draft.title,tags:tags||draft.tags})}/>}
     <div className="fields">
       <label>{pt?"Título":"Title"}<input value={draft.title} onChange={e=>setDraft({...draft,title:e.target.value})}/></label>

@@ -212,6 +212,23 @@ impl Store {
         )?;
         Ok(())
     }
+    pub fn reviews(&self) -> Result<Vec<String>> {
+        let mut query = self.0.prepare(
+            "SELECT d.id FROM demos d JOIN details t ON t.id=d.id
+            JOIN extras e ON e.id=d.id AND e.key='assistant'
+            WHERE d.state!='running' AND length(trim(t.transcript))>0
+            AND CASE WHEN json_valid(e.value) THEN json_extract(e.value,'$.background')=1
+            AND length(trim(json_extract(e.value,'$.reviewModel')))>0 ELSE 0 END
+            ORDER BY d.rowid",
+        )?;
+        let rows = query.query_map([], |r| r.get(0))?;
+        rows.collect()
+    }
+    pub fn queue_state(&self) -> Result<Vec<(String, i64)>> {
+        let mut query=self.0.prepare("SELECT q.id,q.tries FROM queue q JOIN demos d ON q.id=d.id WHERE d.state!='running' ORDER BY q.rowid")?;
+        let rows = query.query_map([], |r| Ok((r.get(0)?, r.get(1)?)))?;
+        rows.collect()
+    }
     pub fn pending(&self) -> Result<Vec<String>> {
         let mut q = self
             .0
@@ -255,8 +272,11 @@ fn queue_attempts_and_cascade() {
         db.attempt(id).unwrap();
     }
     assert!(db.pending().unwrap().is_empty());
+    assert!(db.queue_state().unwrap().is_empty());
     db.stop(id, 1).unwrap();
+    assert_eq!(db.queue_state().unwrap(), vec![(id.clone(), 3)]);
     db.delete(id).unwrap();
+    assert!(db.queue_state().unwrap().is_empty());
     assert_eq!(db.get(id, "chat").unwrap(), "");
 }
 
@@ -427,4 +447,26 @@ fn repair_only_targets_interrupted_queued_sessions() {
     assert_eq!(db.pending().unwrap(), vec![id.clone()]);
     db.publish(&id, "recovered").unwrap();
     assert!(db.pending().unwrap().is_empty());
+}
+
+#[test]
+fn review_requires_new_consent_and_final_text() {
+    let db = Store::open(Path::new(":memory:")).unwrap();
+    db.start(0).unwrap();
+    let id = db.list(0).unwrap()[0].id.clone();
+    let allowed = r#"{"background":true,"reviewModel":"local"}"#;
+    db.put(&id, "assistant", allowed).unwrap();
+    db.stop(&id, 10).unwrap();
+    assert!(db.reviews().unwrap().is_empty());
+    db.publish(&id, "final text").unwrap();
+    assert_eq!(db.reviews().unwrap(), vec![id.clone()]);
+    for value in [
+        "broken",
+        r#"{"reviewModel":"legacy"}"#,
+        r#"{"background":true}"#,
+        r#"{"background":false,"reviewModel":"local"}"#,
+    ] {
+        db.put(&id, "assistant", value).unwrap();
+        assert!(db.reviews().unwrap().is_empty());
+    }
 }
