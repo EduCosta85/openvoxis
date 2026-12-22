@@ -337,20 +337,47 @@ impl Store {
         Ok(())
     }
     pub fn merge_voice(&mut self, source: &str, target: &str) -> Result<()> {
+        self.merge_group(&[source.to_owned()], target, None)
+    }
+
+    pub fn merge_group(
+        &mut self,
+        sources: &[String],
+        target: &str,
+        name: Option<&str>,
+    ) -> Result<()> {
+        if sources.is_empty() {
+            return Err(rusqlite::Error::InvalidQuery);
+        }
         let tx = self.0.transaction()?;
-        tx.execute("UPDATE OR IGNORE examples SET voice=?2 WHERE voice=?1 AND EXISTS(SELECT 1 FROM voices WHERE id=?2)",params![source,target])?;
-        if source == target
-            || tx.execute(
+        if let Some(label) = name {
+            if label.trim().is_empty()
+                || tx.execute(
+                    "UPDATE voices SET label=?1 WHERE id=?2",
+                    params![label.trim(), target],
+                )? != 1
+            {
+                return Err(rusqlite::Error::InvalidQuery);
+            }
+        }
+        for source in sources {
+            if source == target {
+                return Err(rusqlite::Error::InvalidQuery);
+            }
+            tx.execute("INSERT INTO examples(session,voice,channel,start,length)
+                SELECT session,?2,channel,start,length FROM examples WHERE voice=?1
+                ON CONFLICT(session,voice) DO UPDATE SET channel=excluded.channel,start=excluded.start,length=excluded.length
+                WHERE excluded.length>examples.length",params![source,target])?;
+            if tx.execute(
                 "DELETE FROM voices WHERE id=?1 AND EXISTS(SELECT 1 FROM voices WHERE id=?2)",
                 params![source, target],
             )? != 1
-        {
-            return Err(rusqlite::Error::InvalidQuery);
+            {
+                return Err(rusqlite::Error::InvalidQuery);
+            }
+            tx.execute("UPDATE details SET transcript=replace(transcript,?1,?2) WHERE instr(transcript,?1)>0",
+                params![format!("] {source}: "),format!("] {target}: ")])?;
         }
-        tx.execute(
-            "UPDATE details SET transcript=replace(transcript,?1,?2) WHERE instr(transcript,?1)>0",
-            params![format!("] {source}: "), format!("] {target}: ")],
-        )?;
         tx.commit()
     }
 }
@@ -487,4 +514,35 @@ fn live_notes_preserve_independent_marks() {
     db.append(&id, "[00:03] ★").unwrap();
     db.append(&id, "[00:04] demo").unwrap();
     assert_eq!(db.notes(&id).unwrap(), "[00:03] ★\n[00:04] demo");
+}
+
+#[test]
+fn voice_group_merges_atomically_and_keeps_longer_example() {
+    let mut db = Store::open(Path::new(":memory:")).unwrap();
+    db.start(0).unwrap();
+    let id = db.list(1).unwrap()[0].id.clone();
+    db.stop(&id, 10000).unwrap();
+    let keys = ["voice-111111", "voice-222222", "voice-333333"];
+    let bank = keys
+        .iter()
+        .map(|k| (k.to_string(), "[]".to_owned()))
+        .collect();
+    let examples = keys
+        .iter()
+        .enumerate()
+        .map(|(i, k)| (k.to_string(), ("mic".into(), 0, 1000 * (1 + i as u64))))
+        .collect();
+    db.publish_voices(&id, "[00:01] voice-222222: sample", bank, examples)
+        .unwrap();
+    assert!(db
+        .merge_group(&[keys[1].into(), "absent".into()], keys[0], Some("New"))
+        .is_err());
+    assert_eq!(db.voices().unwrap().len(), 3);
+    assert_eq!(db.examples(keys[0]).unwrap()[0].3, 1000);
+    db.merge_group(&[keys[1].into(), keys[2].into()], keys[0], Some("Alex"))
+        .unwrap();
+    assert_eq!(db.voices().unwrap().len(), 1);
+    assert_eq!(db.voices().unwrap()[0].1, "Alex");
+    assert_eq!(db.examples(keys[0]).unwrap()[0].3, 3000);
+    assert!(db.list(2).unwrap()[0].transcript.contains(keys[0]));
 }

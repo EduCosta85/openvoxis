@@ -11,7 +11,9 @@ export function showNames(text:string,profiles:Profiles){
 
 export function Voices({profiles,refresh,pt}:{profiles:Profiles;refresh:(p:Profiles,merged:boolean)=>void;pt:boolean}){
  const [id,setId]=useState("");
- const [target,setTarget]=useState("");
+ const [group,setGroup]=useState<string[]>([]);
+ const [counts,setCounts]=useState<Record<string,number>>({});
+ const [saving,setSaving]=useState(false);
  const [name,setName]=useState("");
  const [error,setError]=useState("");
  const audio=useRef<HTMLAudioElement|null>(null);
@@ -24,14 +26,17 @@ export function Voices({profiles,refresh,pt}:{profiles:Profiles;refresh:(p:Profi
    setListening("");
  }
  useEffect(()=>()=>{token.current++;audio.current?.pause()},[]);
- async function listen(key:string){
+ async function listen(key:string,index:number){
+   const selected=key+"-"+index;
    stop();
-   if(listening===key)return;
+   if(listening===selected)return;
    const request=token.current;
-   setError("");setListening(key);
+   setError("");setListening(selected);
    try{
-     const sample=await invoke<[string,number,number]|null>("voice_example",{id:key});
+     const samples=await invoke<[string,number,number][]>("voice_example",{id:key});
      if(request!==token.current)return;
+     setCounts(old=>({...old,[key]:samples.length}));
+     const sample=samples[index];
      if(!sample)throw Error(pt?"Amostra indisponível. É preciso ter a trilha original e uma transcrição com vozes atualizada.":"No sample. Requires the original track and an updated speaker transcript.");
      const [path,start,length]=sample;
      const end=(start+length)/1000;
@@ -43,21 +48,25 @@ export function Voices({profiles,refresh,pt}:{profiles:Profiles;refresh:(p:Profi
    }catch(e){if(request===token.current){setError(String(e));stop()}}
  }
  function preview(key:string){
-   return <button onClick={()=>listen(key)}>{listening===key?(pt?"Parar":"Stop"):(pt?"Ouvir":"Listen")} · {profiles[key]}</button>
+   return Array.from({length:counts[key]||1},(_,i)=>
+     <button key={key+"-"+i} onClick={()=>listen(key,i)}>
+       {listening===key+"-"+i?(pt?"Parar":"Stop"):(pt?"Ouvir":"Listen")} · {profiles[key]} · {i+1}
+     </button>);
  }
  const options=Object.entries(profiles);
  if(!options.length)return null;
  async function commit(merge:boolean){
    stop();
    try{
-     refresh(await voices(merge?{id,target}:{id,name}),merge);
-     setId("");setTarget("");setName("");setError("");
-   }catch(e){setError(String(e))}
+     setSaving(true);
+     refresh(await voices(merge?{id,group,name}:{id,name}),merge);
+     setId("");setGroup([]);setCounts({});setName("");setError("");
+   }catch(e){setError(String(e))}finally{setSaving(false)}
  }
  return <details onToggle={e=>{if(!e.currentTarget.open)stop()}}>
    <summary>{pt?"Banco de vozes":"Voice library"} · {options.length}</summary>
-   <div className="filters">
-   <select value={id} onChange={e=>{stop();setId(e.target.value);setName(profiles[e.target.value]||"");setTarget("")}}>
+   <fieldset disabled={saving} className="filters">
+   <select value={id} onChange={e=>{stop();setId(e.target.value);setName(profiles[e.target.value]||"");setGroup([])}}>
     <option value="">{pt?"Locutor":"Speaker"}</option>
     {options.map(([k,n])=><option key={k} value={k}>{n}</option>)}
    </select>
@@ -65,14 +74,19 @@ export function Voices({profiles,refresh,pt}:{profiles:Profiles;refresh:(p:Profi
     {preview(id)}
     <input type="search" value={name} onChange={e=>setName(e.target.value)}/>
     <button disabled={!name.trim()} onClick={()=>commit(false)}>{pt?"Renomear":"Rename"}</button>
-    <select value={target} onChange={e=>{stop();setTarget(e.target.value)}}>
-     <option value="">{pt?"Mesclar com…":"Merge into…"}</option>
-     {options.filter(([k])=>k!==id).map(([k,n])=><option key={k} value={k}>{n}</option>)}
-    </select>
-    {target&&preview(target)}
-    {target&&<button className="danger" onClick={()=>commit(true)}>{pt?"Confirmar mesclagem":"Confirm merge"}</button>}
+    <details>
+      <summary>{pt?"Agrupar outras vozes neste perfil":"Merge other voices into this profile"}</summary>
+      {options.filter(([key])=>key!==id).map(([key,label])=><div key={key}>
+        <label><input type="checkbox" checked={group.includes(key)} onChange={e=>setGroup(e.target.checked?[...group,key]:group.filter(k=>k!==key))}/>{label}</label>
+        {group.includes(key)&&preview(key)}
+      </div>)}
+      {!!group.length&&<>
+        <p>{group.map(k=>profiles[k]).join(", ")} → {name} · {pt?"Altera o histórico e não pode ser desfeito.":"Changes meeting history and cannot be undone."}</p>
+        <button className="danger" disabled={!name.trim()} onClick={()=>commit(true)}>{pt?"Confirmar agrupamento":"Confirm merge"}</button>
+      </>}
+    </details>
    </>}
-   </div>
+   </fieldset>
    {error&&<p role="alert">{error}</p>}
  </details>
 }

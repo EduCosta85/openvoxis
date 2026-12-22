@@ -60,3 +60,5 @@ Com o microfone padrão selecionado, ative a redução de eco antes da gravaçã
 ## Título e tags
 
 Abra uma reunião transcrita e escolha Sugerir título e tags. Configure um modelo separado do chat, no Ollama ou num servidor local compatível com as rotas /v1/models e /v1/chat/completions. Para autenticação opcional, defina OPENVOXIS_METADATA_PORT e OPENVOXIS_METADATA_KEY no ambiente antes de iniciar. A chave só segue na solicitação à porta correspondente em 127.0.0.1. A listagem de modelos não envia a transcrição. Ao gerar, são enviados trechos do início, meio e fim. Confie no serviço antes de usá-lo. Aplique a sugestão ao rascunho, revise e clique em Salvar.
+
+Para agrupar perfis, escolha no Banco de vozes o perfil que permanecerá, ajuste o nome, marque as outras vozes e confirme. O destino mantém os próprios vetores. Para cada reunião é mantido o trecho disponível mais longo. Ao ouvir uma voz aparecem até três opções de gravações diferentes, quando disponíveis. O agrupamento atualiza os rótulos históricos e não tem desfazer.

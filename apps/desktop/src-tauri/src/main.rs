@@ -522,7 +522,8 @@ fn inputs() -> Result<Vec<(String, String)>, String> {
 }
 
 #[tauri::command]
-fn voice_example(app: State<App>, id: String) -> Result<Option<(String, u64, u64)>, String> {
+fn voice_example(app: State<App>, id: String) -> Result<Vec<(String, u64, u64)>, String> {
+    let mut found = vec![];
     let choices = app
         .0
         .lock()
@@ -537,10 +538,13 @@ fn voice_example(app: State<App>, id: String) -> Result<Option<(String, u64, u64
         let dir = app.3.join(session);
         let path = dir.join(format!("{source}.wav"));
         if !dir.is_symlink() && !path.is_symlink() && path.is_file() {
-            return Ok(Some((path.to_string_lossy().into_owned(), start, length)));
+            found.push((path.to_string_lossy().into_owned(), start, length));
+            if found.len() == 3 {
+                break;
+            }
         }
     }
-    Ok(None)
+    Ok(found)
 }
 
 #[tauri::command]
@@ -549,10 +553,16 @@ fn voice_bank(
     id: Option<String>,
     name: Option<String>,
     target: Option<String>,
+    group: Option<Vec<String>>,
 ) -> Result<Vec<(String, String)>, String> {
     let mut db = app.0.lock().map_err(|_| "Storage unavailable")?;
     if let Some(key) = id {
-        if let Some(to) = target {
+        if let Some(sources) = group {
+            let _lease = jobs::Transcription::acquire()?;
+            db.merge_group(&sources, &key, name.as_deref())
+                .map_err(|e| e.to_string())?
+        } else if let Some(to) = target {
+            let _lease = jobs::Transcription::acquire()?;
             db.merge_voice(&key, &to).map_err(|e| e.to_string())?
         } else if let Some(label) = name {
             db.rename_voice(&key, &label).map_err(|e| e.to_string())?
