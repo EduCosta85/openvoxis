@@ -23,9 +23,9 @@ The Tauri window provides the Rust session commands. Opening the Vite URL alone 
 
 ## Working with meetings
 
-- Select sources, mute individual tracks, mark a moment and follow provisional text. The Teams reminder is opt-in and uses English and Portuguese window title heuristics. Always confirm recording yourself.
+- Select sources, mute individual tracks, mark a moment and follow provisional text. The Teams reminder is opt-in and checks Teams input activity and English and Portuguese window titles. Always confirm recording yourself.
 - Import multiple media files or select a legacy Recorder *_transcript.json file. FFmpeg must be on PATH or set OPENVOXIS_FFMPEG to its executable. The importer looks for adjacent metadata, notes and M4A tracks. A new session is created on each import. Originals stay in place.
-- Review linked playback, timestamped text, notes, tags and favorites. Attach a PNG or select a screen region on macOS. OCR runs locally. Deleting images preserves recognized text.
+- Review linked playback, timestamped text, notes, tags and favorites. Attach a PNG or select a screen region on macOS. During recording you can also select one visible window for periodic snapshots. OCR runs locally. The entire window can be saved, including chats and content changes. Stop snapshots before switching sensitive content into that window. Deleting images preserves recognized text.
 - Use the assistant on demand or once a minute during capture. Review quoted evidence before accepting suggestions. Ask questions, include selected text files or search previous local meetings. Export an HTML report.
 
 ## Optional workers

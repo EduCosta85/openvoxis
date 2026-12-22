@@ -2,11 +2,17 @@
 
 Instale Git, Rust estável, Node.js 24, pnpm 11 e os [pré-requisitos do Tauri](https://v2.tauri.app/start/prerequisites/). Na raiz, rode `pnpm install --frozen-lockfile` e depois `pnpm desktop`. Consulte o [README](../README.md) para configurar Python, Whisper multilíngue, identificação opcional de voz, FFmpeg e Ollama.
 
-Selecione microfone e/ou sistema e clique em Gravar. Sem fontes selecionadas, o cronômetro funciona como simulador. Use o botão de marcação ou Control+Option+Command+M no Mac, Control+Alt+Shift+M no Windows. A captura de tela é manual. Os avisos experimentais do Teams dependem do título da janela e nunca iniciam a gravação sozinhos.
+Selecione microfone e/ou sistema e clique em Gravar. Sem fontes selecionadas, o cronômetro funciona como simulador. Use o botão de marcação ou Control+Option+Command+M no Mac, Control+Alt+Shift+M no Windows. Os avisos experimentais do Teams usam indícios de uso do microfone e títulos de janelas e nunca iniciam a gravação sozinhos.
 
 No histórico, abra os detalhes para ouvir as trilhas, navegar pelas falas, salvar notas e consultar o assistente. Para importar uma sessão antiga selecione o arquivo *_transcript.json com as notas, os metadados e as trilhas M4A ao lado. O processo cria uma cópia nova a cada importação. Não transfere o banco biométrico nem as conversas antigas.
 
 O áudio permanece local até confirmação de exclusão. O primeiro processamento completo sugere revisão em 30 dias. Apagar imagens mantém o texto reconhecido. Excluir uma reunião não exclui os perfis globais de voz. Os dados locais não são criptografados pelo aplicativo. Os resultados de IA exigem revisão humana. Consulte a [matriz de cobertura](coverage.md).
+
+## Captura durante a reunião
+
+Se uma fonte de áudio falhar, confira o aviso no medidor. A outra continua gravando enquanto o aplicativo tenta reconectar. Sem nenhuma fonte funcional selecionada, a captura de áudio falha.
+
+Em Telas, clique em Listar janelas visíveis, escolha uma janela e inicie as capturas. O aplicativo tenta salvar um PNG a cada cinco segundos após terminar o OCR anterior. Imagens consecutivas idênticas são descartadas. A janela inteira pode incluir conversas, notificações e outros conteúdos privados mesmo quando o compartilhamento termina. Clique em Parar capturas para interromper. Uma captura já iniciada pode terminar. A seleção vale só para a gravação em andamento. No Mac, conceda permissão de gravação de tela. No Windows, algumas janelas aceleradas ou protegidas podem retornar uma imagem vazia. Confira a primeira miniatura.
 
 ## Fontes por pergunta
 

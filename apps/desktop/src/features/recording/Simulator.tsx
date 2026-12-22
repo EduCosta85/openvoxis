@@ -184,7 +184,7 @@ export function Simulator() {
       <button onClick={()=>invoke<string>("mark").then(setWarning).catch(e=>setWarning(String(e)))}>★ {pt?"Marcar":"Mark"} · {/Mac/.test(navigator.platform)?"⌃⌥⌘M":"Ctrl+Alt+Shift+M"}</button>
       {warning&&<aside>{warning}</aside>}
       {text&&<pre className="live">{text}</pre>}
-      <Screens id={active.id} pt={pt} at={(active.duration_ms+tick)/1000}/>
+      <Screens live id={active.id} pt={pt} at={(active.duration_ms+tick)/1000}/>
       <Assistant key={active.id} id={active.id} pt={pt} transcript={text} notes={active.notes}/>
     </div>}
     <Voices profiles={profiles} pt={pt} refresh={(p,merged)=>{

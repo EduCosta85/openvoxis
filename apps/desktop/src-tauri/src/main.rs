@@ -124,7 +124,7 @@ fn tracks(app: State<App>, id: String) -> Vec<String> {
     ["mic.wav", "system.wav"]
         .iter()
         .map(|name| app.3.join(&id).join(name))
-        .filter(|p| p.is_file())
+        .filter(|p| p.metadata().is_ok_and(|m| m.is_file() && m.len() > 44))
         .map(|p| p.to_string_lossy().into_owned())
         .collect()
 }
@@ -180,6 +180,7 @@ fn main() {
             inputs,
             live::live_text,
             screen::add_screen,
+            screen::available_windows,
             media::retention,
             media::import_files,
             media::remove_content,

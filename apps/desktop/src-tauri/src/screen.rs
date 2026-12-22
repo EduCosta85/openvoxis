@@ -49,6 +49,7 @@ pub async fn add_screen(
     id: String,
     at: u64,
     capture: bool,
+    target: Option<String>,
 ) -> Result<(), String> {
     let key = uuid::Uuid::parse_str(&id)
         .map_err(|e| e.to_string())?
@@ -58,7 +59,7 @@ pub async fn add_screen(
         return Err("Linked directory".into());
     }
     fs::create_dir_all(&dir).map_err(|e| e.to_string())?;
-    let chosen = if capture {
+    let chosen = if capture || target.is_some() {
         None
     } else {
         let Some(file) = rfd::AsyncFileDialog::new()
@@ -72,7 +73,23 @@ pub async fn add_screen(
     };
     tauri::async_runtime::spawn_blocking(move || {
         let path = dir.join(format!("screen-{}.png", uuid::Uuid::new_v4()));
-        if let Some(source) = chosen {
+        let mut pending = PendingImage(Some(path.clone()));
+        if let Some(window) = target.as_deref() {
+            recording(&app.state::<App>(), &key)?;
+            window_request(Some((window, &path)))?;
+            let state = app.state::<App>();
+            recording(&state, &key)?;
+            let raw = state
+                .0
+                .lock()
+                .map_err(|_| "Storage unavailable")?
+                .get(&key, "screens")
+                .map_err(|e| e.to_string())?;
+            let prior: Vec<Value> = serde_json::from_str(&raw).unwrap_or_default();
+            if duplicate(&prior, &path) {
+                return Ok(());
+            }
+        } else if let Some(source) = chosen {
             if source.is_symlink()
                 || source.metadata().map_err(|e| e.to_string())?.len() > 32 * 1024 * 1024
             {
@@ -102,6 +119,9 @@ pub async fn add_screen(
         let problem = result.as_ref().err().cloned();
         let state = app.state::<App>();
         let db = state.0.lock().map_err(|_| "Storage unavailable")?;
+        if target.is_some() {
+            recording(&state, &key)?;
+        }
         let raw = db.get(&key, "screens").map_err(|e| e.to_string())?;
         let mut events: Vec<Value> = if raw.is_empty() {
             vec![]
@@ -111,7 +131,9 @@ pub async fn add_screen(
         events.push(json!({"at":at,"path":path,"text":result.unwrap_or_default(),"error":problem}));
         events.sort_by_key(|e| e["at"].as_u64());
         db.put(&key, "screens", &json!(events).to_string())
-            .map_err(|e| e.to_string())
+            .map_err(|e| e.to_string())?;
+        pending.0 = None;
+        Ok(())
     })
     .await
     .map_err(|e| e.to_string())?
@@ -145,4 +167,137 @@ pub fn clear(db: &Store, dir: &Path, id: &str) -> Result<(), String> {
     }
     db.put(id, "screens", &json!(events).to_string())
         .map_err(|e| e.to_string())
+}
+
+type Choices = Vec<(String, String)>;
+
+#[cfg(target_os = "macos")]
+fn window_request(target: Option<(&str, &Path)>) -> Result<Choices, String> {
+    use std::ffi::{c_char, CStr, CString};
+    extern "C" {
+        fn ov_windows(selection: *const c_char, dest: *const c_char) -> *mut c_char;
+        fn ov_release(value: *mut c_char);
+    }
+    let args = if let Some((key, path)) = target {
+        Some((
+            CString::new(key).map_err(|_| "Invalid selection")?,
+            CString::new(path.to_str().ok_or("Invalid path")?).map_err(|_| "Invalid path")?,
+        ))
+    } else {
+        None
+    };
+    // Keep both strings alive until the synchronous bridge returns.
+    unsafe {
+        let raw = match &args {
+            Some((key, path)) => ov_windows(key.as_ptr(), path.as_ptr()),
+            None => ov_windows(std::ptr::null(), std::ptr::null()),
+        };
+        if raw.is_null() {
+            return Err("Window unavailable. Check Screen Recording permission.".into());
+        }
+        let result =
+            serde_json::from_slice(CStr::from_ptr(raw).to_bytes()).map_err(|e| e.to_string());
+        ov_release(raw);
+        result
+    }
+}
+
+#[cfg(target_os = "windows")]
+fn window_request(target: Option<(&str, &Path)>) -> Result<Choices, String> {
+    use std::os::windows::process::CommandExt;
+    let mut cmd = std::process::Command::new("powershell.exe");
+    cmd.creation_flags(0x08000000)
+        .env_remove("OV_IMAGE")
+        .env_remove("OV_TARGET");
+    if let Some((key, path)) = target {
+        cmd.env("OV_TARGET", key).env("OV_IMAGE", path);
+    }
+    let out = cmd
+        .args([
+            "-NoProfile",
+            "-NonInteractive",
+            "-Command",
+            include_str!("../../../../native/windows/window.ps1"),
+        ])
+        .output()
+        .map_err(|e| e.to_string())?;
+    if !out.status.success() {
+        return Err("Selected window unavailable".into());
+    }
+    serde_json::from_slice(&out.stdout).map_err(|e| e.to_string())
+}
+
+#[cfg(not(any(target_os = "macos", target_os = "windows")))]
+fn window_request(_: Option<(&str, &Path)>) -> Result<Choices, String> {
+    Err("Window capture unavailable".into())
+}
+
+fn recording(app: &App, id: &str) -> Result<(), String> {
+    if !app
+        .2
+        .lock()
+        .map_err(|_| "Audio unavailable")?
+        .as_ref()
+        .is_some_and(|(key, _)| key == id)
+    {
+        return Err("Recording ended".into());
+    }
+    Ok(())
+}
+
+#[tauri::command]
+pub async fn available_windows(app: tauri::AppHandle, id: String) -> Result<Choices, String> {
+    recording(&app.state::<App>(), &id)?;
+    tauri::async_runtime::spawn_blocking(|| window_request(None))
+        .await
+        .map_err(|e| e.to_string())?
+}
+
+struct PendingImage(Option<PathBuf>);
+impl Drop for PendingImage {
+    fn drop(&mut self) {
+        if let Some(path) = self.0.take() {
+            let _ = fs::remove_file(path);
+        }
+    }
+}
+
+fn duplicate(events: &[Value], path: &Path) -> bool {
+    let Some(previous) = events
+        .last()
+        .and_then(|item| item["path"].as_str())
+        .map(Path::new)
+    else {
+        return false;
+    };
+    if previous.parent() != path.parent() || previous.is_symlink() || !previous.is_file() {
+        return false;
+    }
+    match (fs::metadata(previous), fs::metadata(path)) {
+        (Ok(a), Ok(b)) if a.len() == b.len() && a.len() <= 32 * 1024 * 1024 => {
+            matches!((fs::read(previous),fs::read(path)),(Ok(x),Ok(y)) if x==y)
+        }
+        _ => false,
+    }
+}
+
+#[test]
+fn automatic_snapshots_discard_only_exact_repeats_and_clean_up() {
+    let dir = std::env::temp_dir().join(uuid::Uuid::new_v4().to_string());
+    fs::create_dir(&dir).unwrap();
+    let first = dir.join("first.png");
+    let next = dir.join("second.png");
+    fs::write(&first, b"sample").unwrap();
+    let events = [json!({"path":first})];
+    {
+        let _guard = PendingImage(Some(next.clone()));
+        fs::write(&next, b"sample").unwrap();
+        assert!(duplicate(&events, &next));
+        fs::write(&next, b"change").unwrap();
+        assert!(!duplicate(&events, &next));
+        assert!(!duplicate(&[json!({"path":null})], &next));
+    }
+    assert!(!next.exists());
+    fs::remove_file(first).unwrap();
+    fs::remove_dir(dir).unwrap();
 }

@@ -38,6 +38,13 @@ pub async fn teams() -> Result<bool, String> {
 
 #[cfg(target_os = "macos")]
 fn detect() -> Result<bool, String> {
+    extern "C" {
+        fn ov_teams_input() -> i32;
+    }
+    // The native probe only returns a boolean. No audio samples leave Core Audio.
+    if unsafe { ov_teams_input() } == 1 {
+        return Ok(true);
+    }
     let script = r#"tell application "System Events"
  if not (exists application process "Microsoft Teams") then return false
  tell application process "Microsoft Teams"
@@ -63,6 +70,14 @@ fn detect() -> Result<bool, String> {
  $desktop = [Windows.Automation.AutomationElement]::RootElement
  $condition = [Windows.Automation.Condition]::TrueCondition
  $ids = @(Get-Process -Name ms-teams,Teams -ErrorAction SilentlyContinue | Select-Object -ExpandProperty Id)
+ if ($ids.Count -eq 0) { exit 0 }
+ $consent = 'HKCU:\Software\Microsoft\Windows\CurrentVersion\CapabilityAccessManager\ConsentStore\microphone'
+ $entries = @(Get-ChildItem -Path "$consent\MSTeams_*","$consent\NonPackaged\*#Teams.exe","$consent\NonPackaged\*#ms-teams.exe" -ErrorAction SilentlyContinue)
+ foreach ($key in $entries) {
+   $start = $key.GetValue('LastUsedTimeStart')
+   $stop = $key.GetValue('LastUsedTimeStop')
+   if ($start -gt 0 -and $null -ne $stop -and $stop -eq 0) { 'yes'; exit 0 }
+ }
  foreach ($w in $desktop.FindAll([Windows.Automation.TreeScope]::Children, $condition)) {
  if ($ids -contains $w.Current.ProcessId -and $w.Current.Name -match 'Meeting|Reuni.o|Call with|Chamada com') { 'yes'; break }
  }"#;

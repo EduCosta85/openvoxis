@@ -1,3 +1,4 @@
+#include <unistd.h>
 #import <Vision/Vision.h>
 #import <Foundation/Foundation.h>
 char *ov_read(const char *path) {
@@ -16,3 +17,83 @@ char *ov_read(const char *path) {
     }
 }
 void ov_release(char *text) { free(text); }
+
+#import <ScreenCaptureKit/ScreenCaptureKit.h>
+#import <AppKit/AppKit.h>
+
+// Called from the blocking pool, never from the AppKit event loop.
+char *ov_windows(const char *selection, const char *destination) {
+    @autoreleasepool {
+        if (@available(macOS 14.0, *)) {
+            NSString *target = selection ? [NSString stringWithUTF8String:selection] : nil;
+            dispatch_semaphore_t done = dispatch_semaphore_create(0);
+            __block SCShareableContent *content = nil;
+            [SCShareableContent getShareableContentExcludingDesktopWindows:YES onScreenWindowsOnly:YES completionHandler:^(SCShareableContent *value, NSError *error) {
+                content = error ? nil : value;
+                dispatch_semaphore_signal(done);
+            }];
+            if (dispatch_semaphore_wait(done, dispatch_time(DISPATCH_TIME_NOW, 8*NSEC_PER_SEC)) || !content) return NULL;
+            NSMutableArray *choices = [NSMutableArray array];
+            for (SCWindow *w in content.windows) {
+                SCRunningApplication *app = w.owningApplication;
+                if (!app || w.windowLayer != 0 || !w.title.length || app.processID == getpid() ||
+                    w.frame.size.width < 240 || w.frame.size.height < 120) continue;
+                NSString *key = [NSString stringWithFormat:@"%d/%u", app.processID, w.windowID];
+                if (!target) {
+                    [choices addObject:@[key, [NSString stringWithFormat:@"%@ · %@", app.applicationName, w.title]]];
+                    continue;
+                }
+                if (![target isEqualToString:key]) continue;
+                SCContentFilter *filter = [[SCContentFilter alloc] initWithDesktopIndependentWindow:w];
+                SCStreamConfiguration *config = [SCStreamConfiguration new];
+                double scale = MIN(1., 1920./MAX(w.frame.size.width,w.frame.size.height));
+                config.width = w.frame.size.width * scale;
+                config.height = w.frame.size.height * scale;
+                config.showsCursor = NO;
+                __block NSData *png = nil;
+                [SCScreenshotManager captureImageWithFilter:filter configuration:config completionHandler:^(CGImageRef image, NSError *error) {
+                    if (image && !error) {
+                        NSBitmapImageRep *bitmap = [[NSBitmapImageRep alloc] initWithCGImage:image];
+                        png = [bitmap representationUsingType:NSBitmapImageFileTypePNG properties:@{}];
+                    }
+                    dispatch_semaphore_signal(done);
+                }];
+                if (dispatch_semaphore_wait(done, dispatch_time(DISPATCH_TIME_NOW, 8*NSEC_PER_SEC)) ||
+                    ![png writeToFile:[NSString stringWithUTF8String:destination] atomically:YES]) return NULL;
+                return strdup("[]");
+            }
+            if (target) return NULL;
+            NSData *data = [NSJSONSerialization dataWithJSONObject:choices options:0 error:nil];
+            return strdup([[[NSString alloc] initWithData:data encoding:NSUTF8StringEncoding] UTF8String]);
+        }
+        return NULL;
+    }
+}
+
+#import <CoreAudio/CoreAudio.h>
+int ov_teams_input(void) {
+    @autoreleasepool {
+        if (@available(macOS 14.2, *)) {
+            AudioObjectPropertyAddress list = {kAudioHardwarePropertyProcessObjectList,kAudioObjectPropertyScopeGlobal,kAudioObjectPropertyElementMain};
+            AudioObjectPropertyAddress input = {kAudioProcessPropertyIsRunningInput,kAudioObjectPropertyScopeGlobal,kAudioObjectPropertyElementMain};
+            AudioObjectPropertyAddress bundle = {kAudioProcessPropertyBundleID,kAudioObjectPropertyScopeGlobal,kAudioObjectPropertyElementMain};
+            UInt32 bytes = 0;
+            if (AudioObjectGetPropertyDataSize(kAudioObjectSystemObject,&list,0,NULL,&bytes) || !bytes) return 0;
+            NSMutableData *buffer = [NSMutableData dataWithLength:bytes];
+            AudioObjectID *ids = buffer.mutableBytes;
+            if (AudioObjectGetPropertyData(kAudioObjectSystemObject,&list,0,NULL,&bytes,ids)) return 0;
+            for (size_t i=0;i<bytes/sizeof(AudioObjectID);i++) {
+                UInt32 active = 0, size = sizeof(active);
+                if (AudioObjectGetPropertyData(ids[i],&input,0,NULL,&size,&active) || !active) continue;
+                CFStringRef value = NULL;
+                size = sizeof(value);
+                if (AudioObjectGetPropertyData(ids[i],&bundle,0,NULL,&size,&value) || !value) continue;
+                NSString *name = [CFBridgingRelease(value) lowercaseString];
+                for (NSString *idPrefix in @[@"com.microsoft.teams2", @"com.microsoft.teams"]) {
+                    if ([name isEqualToString:idPrefix] || [name hasPrefix:[idPrefix stringByAppendingString:@"."]]) return 1;
+                }
+            }
+        }
+        return 0;
+    }
+}

@@ -1,12 +1,41 @@
 import {invoke,convertFileSrc} from "@tauri-apps/api/core";
-import {useState,useEffect} from "react";
+import {useState,useEffect,useRef} from "react";
 
 type Frame={at:number;path?:string;text:string;error?:string};
-export function Screens({id,at,pt,jump}:{id:string;at:number;pt:boolean;jump?:(time:number)=>void}){
+export function Screens({id,at,pt,jump,live}:{live?:boolean;id:string;at:number;pt:boolean;jump?:(time:number)=>void}){
  const [images,setImages]=useState<Frame[]>([]);
  const [busy,setBusy]=useState(false);
  const [clear,setClear]=useState(false);
  const [error,setError]=useState("");
+ const [choices,setChoices]=useState<[string,string][]>([]);
+ const [selected,setSelected]=useState("");
+ const [watch,setWatch]=useState(false);
+ const time=useRef(at);
+ time.current=at;
+ const label=(a:string,b:string)=>pt?a:b;
+ async function list(){
+   setBusy(true);setError("");setChoices([]);setSelected("");
+   try{setChoices(await invoke<[string,string][]>("available_windows",{id}))}
+   catch(e){setError(String(e))}
+   finally{setBusy(false)}
+ }
+ useEffect(()=>{
+   if(!live||!watch||!selected)return;
+   let stopped=false;
+   let timer:ReturnType<typeof setTimeout>;
+   async function sample(){
+     setBusy(true);setError("");
+     try{
+       await invoke("add_screen",{id,at:Math.floor(time.current),target:selected,capture:false});
+       await refresh();
+       if(!stopped)timer=setTimeout(sample,5000);
+     }catch(e){
+       if(!stopped){setWatch(false);setError(String(e))}
+     }finally{setBusy(false)}
+   }
+   void sample();
+   return ()=>{stopped=true;clearTimeout(timer)};
+ },[id,watch,selected,live]);
  const mac=/Mac/.test(navigator.platform);
  async function refresh(){
    const raw=await invoke<string>("extra",{id,key:"screens"});
@@ -22,16 +51,32 @@ export function Screens({id,at,pt,jump}:{id:string;at:number;pt:boolean;jump?:(t
    }catch(e){setError(String(e))}
    finally{setBusy(false)}
  }
- return <details>
+ return <>
+ {watch&&<aside role="status">{label("Captura de janela ativa","Capturing window")} · {choices.find(x=>x[0]===selected)?.[1]}
+   <button onClick={()=>setWatch(false)}>{label("Parar capturas","Stop snapshots")}</button>
+ </aside>}
+ {error&&<p role="alert">{error}</p>}
+ <details>
    <summary>{pt?"Telas e texto reconhecido":"Screens and recognized text"} · {images.length}</summary>
-   <fieldset disabled={busy}>
+   <fieldset disabled={busy||watch}>
+    {live&&<>
+      <button onClick={list}>{label("Listar janelas visíveis","List visible windows")}</button>
+      {choices.length>0&&<>
+        <select aria-label={label("Janela","Window")} value={selected} onChange={e=>setSelected(e.target.value)}>
+          <option value="">{label("Selecione uma janela","Choose a window")}</option>
+          {choices.map(([key,title])=><option key={key} value={key}>{title}</option>)}
+        </select>
+        <p>{label("Salva a janela inteira com OCR, inclusive mensagens e mudanças de conteúdo, até parar ou encerrar a gravação.","Saves the whole window with OCR, including messages and content changes, until snapshots or recording stop.")}</p>
+        <button disabled={!selected} onClick={()=>{setClear(false);setWatch(true)}}>{label("Capturar a cada 5 segundos","Capture every 5 seconds")}</button>
+      </>}
+    </>}
     {mac&&<button onClick={()=>action("capture")}>{pt?"Selecionar região":"Select region"}</button>}
     <button onClick={()=>action("choose")}>{pt?"Anexar PNG":"Attach PNG"}</button>
     {images.some(f=>f.path)&&<button className="danger" onClick={()=>clear?void action("delete"):setClear(true)}>
      {clear?pt?"Confirmar e manter o texto":"Confirm and keep text":pt?"Apagar imagens":"Remove images"}
     </button>}
    </fieldset>
-   <p role="status">{busy?"…":error}</p>
+   <p role="status">{busy?"…":""}</p>
    {images.map((frame,i)=><div key={i}>
      <button disabled={!jump} onClick={()=>jump?.(frame.at)}>{Math.floor(frame.at/60)}:{String(frame.at%60).padStart(2,"0")}</button>
      {frame.path?<details><summary><img loading="lazy" width="144" alt="" src={convertFileSrc(frame.path)}/></summary>
@@ -39,5 +84,5 @@ export function Screens({id,at,pt,jump}:{id:string;at:number;pt:boolean;jump?:(t
      {!!frame.error&&<p>{frame.error}</p>}
      {frame.text.length>320?<details><summary>{frame.text.slice(0,160)}…</summary><pre>{frame.text}</pre></details>:<pre>{frame.text}</pre>}
    </div>)}
- </details>
+ </details></>
 }

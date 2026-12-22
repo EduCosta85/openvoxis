@@ -9,18 +9,21 @@ export function CallPrompt({pt,recording,ready,act}:{pt:boolean;recording:boolea
    setAsk(false);
    if(!enabled)return;
    let previous:boolean|undefined;
+   let misses=0;
    let ended=false;
    let timer:ReturnType<typeof setTimeout>;
    async function sample(){
      try{
        const detected=await invoke<boolean>("teams");
        if(ended)return;
-       if(previous!==detected){
+       setError("");
+       misses=detected?0:misses+1;
+       if(previous!==detected && (detected||misses>=2)){
          setAsk(detected?!recording:previous===true&&recording);
          previous=detected;
        }
-       timer=setTimeout(sample,10000);
-     }catch(e){if(!ended)setError(String(e))}
+     }catch(e){if(!ended){setAsk(false);setError(String(e));previous=undefined;misses=0}}
+     if(!ended)timer=setTimeout(sample,10000);
    }
    void sample();
    return ()=>{ended=true;clearTimeout(timer)}

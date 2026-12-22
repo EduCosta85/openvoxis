@@ -47,6 +47,7 @@ impl Capture {
                 )
             }
         }
+        validate_start(tracks.0.iter().map(|t| t.problem.as_deref()))?;
         Ok(tracks)
     }
     pub fn mute(&self, index: usize, value: bool) -> Result<()> {
@@ -126,18 +127,43 @@ impl Drop for Capture {
     }
 }
 
+fn validate_start<'a>(problems: impl Iterator<Item = Option<&'a str>>) -> Result<()> {
+    let mut failures = Vec::new();
+    for problem in problems {
+        match problem {
+            None => return Ok(()),
+            Some(message) => failures.push(message),
+        }
+    }
+    Err(format!(
+        "No audio source available: {}",
+        failures.join(", ")
+    ))
+}
+
+#[test]
+fn partial_capture_requires_a_working_device() {
+    assert!(validate_start([None, Some("system")].into_iter()).is_ok());
+    assert!(validate_start([Some("mic"), None].into_iter()).is_ok());
+    assert!(validate_start([Some("mic"), Some("system")].into_iter()).is_err());
+    assert!(validate_start([Some("mic")].into_iter()).is_err());
+}
+
 fn track(path: &Path, output: bool, start: Instant, input: Option<&str>) -> Result<Track> {
     let (sender, rx) = sync_channel::<Block>(128);
     let muted = Arc::new(AtomicBool::new(false));
     let peak = Arc::new(AtomicU32::new(0));
-    let (stream, errors) = connect(
+    let (stream, errors, problem) = match connect(
         output,
         start,
         input,
         sender.clone(),
         muted.clone(),
         peak.clone(),
-    )?;
+    ) {
+        Ok((stream, errors)) => (Some(stream), errors, None),
+        Err(e) => (None, sync_channel(1).1, Some(e)),
+    };
     let wav = WavWriter::create(
         path,
         WavSpec {
@@ -150,12 +176,12 @@ fn track(path: &Path, output: bool, start: Instant, input: Option<&str>) -> Resu
     .map_err(err)?;
     let writer = thread::spawn(move || write(wav, rx));
     Ok(Track {
-        stream: Some(stream),
+        stream,
         output,
         muted,
         sender,
-        retry: start,
-        problem: None,
+        retry: Instant::now() + std::time::Duration::from_secs(3),
+        problem,
         writer,
         peak,
         errors,
