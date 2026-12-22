@@ -53,3 +53,7 @@ fieldset.fields {display:grid;min-width:0}
 .moment button { margin:0 }
 .moment .utterance { flex:1 1 280px;overflow-wrap:anywhere }
 .moment button:not(.utterance) { font-size:13px;padding:6px 9px;background:transparent;color:inherit;text-decoration:underline }
+body:has(.call-panel) { margin:0;overflow:hidden }
+.call-panel { box-sizing:border-box;height:100vh;padding:16px 20px;border-radius:0 }
+.call-panel p {margin:8px 0;font-size:15px}
+.call-panel button {padding:8px 14px;margin-right:8px;font-size:14px}

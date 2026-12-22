@@ -187,6 +187,16 @@ fn main() {
             Ok(())
         })
         .on_window_event(|window, event| {
+            if window.label() != "main" {
+                return;
+            }
+            if matches!(event, tauri::WindowEvent::Destroyed) {
+                for (label, panel) in window.app_handle().webview_windows() {
+                    if label.starts_with("call-") {
+                        let _ = panel.destroy();
+                    }
+                }
+            }
             if let tauri::WindowEvent::CloseRequested { api, .. } = event {
                 if window
                     .state::<App>()
@@ -233,6 +243,8 @@ fn main() {
             meeting::active_notes,
             meeting::reveal,
             meeting::teams,
+            meeting::call_panel,
+            meeting::show_library,
             meeting::documents,
             meeting::references,
             meeting::report,

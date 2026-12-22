@@ -243,3 +243,59 @@ pub fn reveal(app: State<App>, id: String, track: String) -> Result<(), String> 
     });
     Ok(())
 }
+
+#[tauri::command]
+pub async fn call_panel(
+    app: tauri::AppHandle,
+    token: String,
+    show: bool,
+    pt: bool,
+    recording: bool,
+    ready: bool,
+) -> Result<(), String> {
+    let id = uuid::Uuid::parse_str(&token).map_err(err_panel)?;
+    let label = format!("call-{id}");
+    if !show {
+        if let Some(window) = app.get_webview_window(&label) {
+            window.destroy().map_err(err_panel)?;
+        }
+        return Ok(());
+    }
+    let url = format!(
+        "index.html#call/{id}/{}/{}/{}",
+        pt as u8, recording as u8, ready as u8
+    );
+    let mut builder =
+        tauri::WebviewWindowBuilder::new(&app, label, tauri::WebviewUrl::App(url.into()))
+            .title("OpenVoxis")
+            .inner_size(360., 182.)
+            .resizable(false)
+            .decorations(false)
+            .always_on_top(true)
+            .skip_taskbar(true)
+            .focused(false)
+            .focusable(false)
+            .visible_on_all_workspaces(true);
+    if let Some(monitor) = app.primary_monitor().map_err(err_panel)? {
+        let scale = monitor.scale_factor();
+        let area = monitor.work_area();
+        let x = (area.position.x as f64 + area.size.width as f64) / scale - 380.;
+        let y = area.position.y as f64 / scale + 20.;
+        builder = builder.position(x, y);
+    }
+    builder.build().map_err(err_panel)?;
+    Ok(())
+}
+fn err_panel(e: impl std::fmt::Display) -> String {
+    e.to_string()
+}
+
+#[tauri::command]
+pub fn show_library(app: tauri::AppHandle) -> Result<(), String> {
+    let main = app
+        .get_webview_window("main")
+        .ok_or("Main window unavailable")?;
+    main.show().map_err(err_panel)?;
+    main.unminimize().map_err(err_panel)?;
+    main.set_focus().map_err(err_panel)
+}

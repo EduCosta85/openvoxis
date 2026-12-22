@@ -66,3 +66,5 @@ Para agrupar perfis, escolha no Banco de vozes o perfil que permanecerá, ajuste
 A revisão preserva itens confirmados, resolvidos, descartados ou editados por você. Se a mesma ação aparecer na transcrição final com uma citação corrigida, o rascunho sem edição pode ir para Descartados e substituídos. Nessa seção, use Restaurar para recuperar o item. O relatório HTML deixa de fora os itens arquivados.
 
 A lista de áudios vencidos é reavaliada ao abrir a biblioteca e a cada hora. Ela independe da busca. Escolha manter, adiar ou confirmar a remoção das trilhas de cada reunião. A limpeza fica bloqueada se houver transcrição pendente, trilhas sem texto, revisão automática ainda pendente ou dados de revisão inválidos. A exclusão manual nos detalhes é uma ação distinta.
+
+Quando os avisos do Teams estão ativos, uma chamada detectada também exibe um painel flutuante. Sem uma fonte selecionada, abra o aplicativo pelo painel e escolha o áudio. O aplicativo confere o estado da chamada novamente antes de executar a ação confirmada. Se o painel não funcionar no seu gerenciador de janelas, o aviso permanece na janela principal.
