@@ -21,7 +21,10 @@ let counter=0;
 w.navigator.clipboard={writeText:async v=>{copied=v}};
 w.__TAURI_INTERNALS__={convertFileSrc:path=>"file://"+path,transformCallback:()=>++counter,invoke:async(cmd,a={})=>{
  switch(cmd){
-  case "due_audio":return !queued&&row?.status==="completed"?[row.id]:[];
+  case "due_audio":
+    if(queued||row?.status!=="completed")return [];
+    await wait(350);
+    return [row.id];
   case "retention":
     if(a.confirm){confirmed=a;throw "Audio is protected or the deadline changed"}
     return {expiry:1000,due:true,eligible:true,deleted:false,invalid:false};
@@ -71,6 +74,15 @@ const path="apps/desktop/dist/assets/";
 const source=fs.readFileSync(path+fs.readdirSync(path).find(n=>n.endsWith(".js")),"utf8");
 const wait=(ms=100)=>new Promise(res=>setTimeout(res,ms));
 const find=(tag,text)=>[...doc.querySelectorAll(tag)].find(el=>el.textContent.trim().startsWith(text));
+async function waitFor(tag,text){
+ const end=Date.now()+8000;
+ while(Date.now()<end){
+   const el=find(tag,text);
+   if(el)return el;
+   await wait(40);
+ }
+ throw new Error("Timed out waiting for "+text);
+}
 const click=async el=>{assert.ok(el);el.click();await wait()};
 const input=async(el,v)=>{Object.getOwnPropertyDescriptor(Object.getPrototypeOf(el),"value").set.call(el,v);el.dispatchEvent(new w.Event("input",{bubbles:true}));await wait()};
 async function run(){
@@ -132,8 +144,8 @@ async function run(){
    assert.equal(doc.querySelector("progress"),null);
    return;
  }
- await click(find("summary","Expired audio"));
- await click(find("button","Delete expired audio"));
+ await click(await waitFor("summary","Expired audio"));
+ await click(await waitFor("button","Delete expired audio"));
  assert.equal(confirmed,null);
  await click(find("button","Confirm permanent deletion"));
  assert.equal(confirmed.id,row.id);
