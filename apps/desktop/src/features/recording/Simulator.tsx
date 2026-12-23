@@ -256,6 +256,8 @@ export function Simulator() {
       <summary>{pt?"Diagnóstico local":"Local diagnostics"}</summary>
       <SpeechSettings pt={pt} disabled={!!active||!!job}/>
       <ModelSettings disabled={!!active||!!job} model={checks?.model} liveModel={checks?.liveModel||checks?.liveError} refresh={check} pt={pt}/>
+      {metrics&&checks?.platform==="macos"&&<CaptureAccess pt={pt}/>}
+      {metrics&&checks?.platform==="windows"&&<p>{pt?"Confira o acesso ao microfone para aplicativos da área de trabalho nas configurações de privacidade do Windows.":"Check desktop app microphone access in Windows privacy settings."}</p>}
       {metrics&&<Metrics pt={pt}/>}
       <label>{pt?"Fuso de exibição e importação":"Display and import time zone"} <select value={zone} onChange={e=>{setZone(e.target.value);localStorage.setItem("zone",e.target.value)}}>
        <option value="">{pt?"Sistema":"System"}</option><option value="UTC">UTC</option>
@@ -491,7 +493,7 @@ function Tracks({raw,profiles,refresh,row,pt,update,locked,remove,reviewing}:{ra
         onEnded={()=>{if(players.current.every(p=>p.paused)){setPlaying(false);setAt(0)}}}
         src={convertFileSrc(path)}/>
     </label>)}
-    {!!paths.length&&!pending&&!locked&&<Retention key={row.transcript.length} id={id} pt={pt} onDeleted={()=>{pause();players.current=[];setPaths([])}}/>}
+    {!!paths.length&&!pending&&!locked&&<Retention key={id+"-"+row.transcript.length} id={id} pt={pt} onDeleted={()=>{pause();players.current=[];setPaths([])}}/>}
     {opened&&row.transcript&&<Metadata id={id} pt={pt} transcript={row.transcript} apply={value=>setDraft(prev=>({...prev,title:value.title,tags:value.tags.join(", ")||prev.tags}))}/>}
     {opened&&row.transcript&&!pending&&!locked&&<StageTimes id={id} pt={pt}/>}
     {opened&&<Screens onFrames={setFrames} id={id} pt={pt} at={at} jump={paths.length?t=>void play(t):undefined}/>}
@@ -558,4 +560,31 @@ function Tracks({raw,profiles,refresh,row,pt,update,locked,remove,reviewing}:{ra
       })}
     </section>}
   </details>;
+}
+
+type Access = {microphone:"allowed"|"denied"|"restricted"|"unknown";screen:boolean;accessibility:boolean};
+function CaptureAccess({pt}:{pt:boolean}){
+  const [access,setAccess]=useState<Access|null>(null);
+  const [checking,setChecking]=useState(false);
+  const label=(a:string,b:string)=>pt?a:b;
+  const allowed=label("Permitido","Allowed");
+  const unavailable=label("Sem acesso","No access");
+  const mic={allowed,denied:unavailable,restricted:label("Restrito","Restricted"),unknown:label("Ainda não solicitado","Not requested yet")};
+  async function refresh(){
+    setChecking(true);
+    try{setAccess(await invoke<Access>("capture_access"))}
+    catch{setAccess(null)}
+    finally{setChecking(false)}
+  }
+  useEffect(()=>{void refresh()},[]);
+  return <section>
+    <b>{label("Permissões do OpenVoxis","OpenVoxis permissions")}</b>
+    <div role="status">{checking?label("Verificando…","Checking…"):access?<ul>
+      <li>{label("Microfone","Microphone")} · {mic[access.microphone]}</li>
+      <li>{label("Captura de tela","Screen recording")} · {access.screen?allowed:unavailable}</li>
+      <li>{label("Acessibilidade para detectar compartilhamento no Teams","Accessibility for Teams sharing detection")} · {access.accessibility?allowed:unavailable}</li>
+    </ul>:label("Verificação indisponível","Check unavailable")}</div>
+    {access&&(!access.screen||!access.accessibility||access.microphone!=="allowed")&&<p>{label("Revise as permissões necessárias em Ajustes do Sistema → Privacidade e Segurança. Se solicitado, reinicie o OpenVoxis após terminar a gravação.","Review required permissions in System Settings → Privacy & Security. If prompted, restart OpenVoxis after stopping your recording.")}</p>}
+    <button disabled={checking} onClick={()=>void refresh()}>{label("Verificar permissões novamente","Recheck permissions")}</button>
+  </section>
 }

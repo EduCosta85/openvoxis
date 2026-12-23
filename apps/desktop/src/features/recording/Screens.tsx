@@ -13,6 +13,14 @@ export function Screens({id,at,pt,jump,live,onFrames}:{onFrames?:(frames:Frame[]
  const describing=useRef(false);
  const [visionState,setVisionState]=useState("");
  const [vision,setVision]=useState(localStorage.getItem("vision-model")||"");
+ async function retryOcr(expected:string){
+   setBusy(true);setError("");
+   try{
+     await invoke("retry_ocr",{id,expected});
+     await refresh();
+   }catch(e){setError(String(e))}
+   finally{setBusy(false)}
+ }
  async function describe(expected:string){
    setBusy(true);setError("");
    try{
@@ -144,6 +152,8 @@ export function Screens({id,at,pt,jump,live,onFrames}:{onFrames?:(frames:Frame[]
      <input value={vision} onChange={e=>setVision(e.target.value)}/></label>}
    {images.map((frame,i)=><div key={i}>
      <ScreenCard frame={frame} pt={pt} jump={jump}/>
+     {frame.path&&frame.error&&!frame.text&&<button disabled={busy||watch} onClick={()=>retryOcr(frame.path!)}>
+       {label("Tentar ler o texto novamente","Retry text recognition")}</button>}
      {frame.path&&<button disabled={busy||watch||!vision.trim()} onClick={()=>describe(frame.path!)}>
        {label("Descrever esta imagem localmente","Describe this image locally")}</button>}
    </div>)}

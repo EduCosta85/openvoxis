@@ -7,6 +7,7 @@ fn main() {
             .file("../../../native/macos/text.m")
             .flag("-fobjc-arc")
             .compile("ov_text");
+        println!("cargo:rustc-link-lib=framework=AVFoundation");
         println!("cargo:rustc-link-lib=framework=Vision");
         println!("cargo:rustc-link-lib=framework=CoreAudio");
         println!("cargo:rustc-link-lib=framework=ScreenCaptureKit");

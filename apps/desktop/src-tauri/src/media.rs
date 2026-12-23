@@ -290,10 +290,15 @@ pub fn retention(
     id: String,
     days: Option<i64>,
     confirm: Option<bool>,
+    expected_expiry: Option<i64>,
 ) -> Result<Value, String> {
     let key = Uuid::parse_str(&id).map_err(err)?.to_string();
     let db = app.0.lock().map_err(err)?;
     let now = app.1.now_ms();
+    let confirming = confirm == Some(true);
+    if confirming && days.is_some() {
+        return Err("Set a deadline separately before confirming deletion".into());
+    }
     if let Some(n) = days {
         if ![-1, 0, 7, 30, 90, 365].contains(&n) {
             return Err("Invalid retention".into());
@@ -302,18 +307,21 @@ pub fn retention(
         db.put(&key, "expires", &deadline.to_string())
             .map_err(err)?;
     }
-    let expiry = db
-        .get(&key, "expires")
-        .map_err(err)?
-        .parse::<i64>()
-        .unwrap_or(-1);
-    let eligible = db.eligible(&key).map_err(err)?;
+    let raw = db.get(&key, "expires").map_err(err)?;
+    let deadline = parse_deadline(&raw);
+    let expiry = deadline.unwrap_or(-1);
+    let eligible = deadline.is_some()
+        && db.eligible(&key).map_err(err)?
+        && app
+            .3
+            .parent()
+            .is_some_and(|root| models::invalid_saved(root).is_none());
     let due = expiry >= 0 && expiry <= now;
     let mut deleted = false;
-    if confirm == Some(true) && (!due || !eligible) {
-        return Err("Audio is protected or the deadline changed".into());
-    }
-    if due && eligible && confirm == Some(true) {
+    if confirming {
+        if !eligible || !due || expected_expiry != Some(expiry) {
+            return Err("Audio is protected or the deadline changed".into());
+        }
         let _lease = jobs::Transcription::acquire()?;
         let dir = app.3.join(&key);
         if dir.is_symlink() {
@@ -328,7 +336,9 @@ pub fn retention(
         db.put(&key, "expires", "-1").map_err(err)?;
         deleted = true;
     }
-    Ok(serde_json::json!({"expiry":expiry,"due":due,"eligible":eligible,"deleted":deleted}))
+    Ok(
+        serde_json::json!({"expiry":expiry,"invalid":deadline.is_none(),"due":due,"eligible":eligible,"deleted":deleted}),
+    )
 }
 
 fn from_filename(name: &str, zone: &str) -> Option<i64> {
@@ -534,4 +544,23 @@ bad
     assert_eq!(events[3]["type"], "share_end");
     fs::remove_file(log).unwrap();
     fs::remove_dir(folder).unwrap();
+}
+
+fn parse_deadline(raw: &str) -> Option<i64> {
+    if raw.is_empty() {
+        return Some(-1);
+    }
+    let n = raw.parse::<i64>().ok()?;
+    (n.to_string() == raw && (-1..=8_640_000_000_000_000).contains(&n)).then_some(n)
+}
+
+#[test]
+fn deadlines_require_canonical_dates() {
+    for raw in ["00", "+0", "-0", "-2", " 1", "3.5", "9223372036854775807"] {
+        assert_eq!(parse_deadline(raw), None);
+    }
+    assert_eq!(parse_deadline(""), Some(-1));
+    assert_eq!(parse_deadline("-1"), Some(-1));
+    assert_eq!(parse_deadline("0"), Some(0));
+    assert_eq!(parse_deadline("1234567890000"), Some(1234567890000));
 }

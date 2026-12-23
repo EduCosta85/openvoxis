@@ -109,3 +109,15 @@ int ov_teams_input(void) {
         return 0;
     }
 }
+
+#import <AVFoundation/AVFoundation.h>
+// Query only. The user decides when to start capture and grant access.
+int ov_capture_access(void) {
+    int flags = (CGPreflightScreenCaptureAccess() ? 4 : 0) | (AXIsProcessTrusted() ? 8 : 0);
+    switch ([AVCaptureDevice authorizationStatusForMediaType:AVMediaTypeAudio]) {
+        case AVAuthorizationStatusAuthorized: return flags | 1;
+        case AVAuthorizationStatusDenied: return flags | 2;
+        case AVAuthorizationStatusRestricted: return flags | 3;
+        default: return flags;
+    }
+}

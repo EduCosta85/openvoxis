@@ -1,13 +1,13 @@
 import {invoke} from "@tauri-apps/api/core";
 import {useEffect,useState} from "react";
 
-type Policy={expiry:number;due:boolean;eligible:boolean;deleted:boolean};
+type Policy={invalid:boolean;expiry:number;due:boolean;eligible:boolean;deleted:boolean};
 export function Retention({id,pt,onDeleted}:{id:string;pt:boolean;onDeleted:()=>void}){
  const [policy,setPolicy]=useState<Policy>();
  const [confirming,setConfirming]=useState(false);
  const [error,setError]=useState("");
  function check(days?:number,confirm=false){
-   invoke<Policy>("retention",{id,days,confirm}).then(p=>{
+   invoke<Policy>("retention",{id,days,confirm,expectedExpiry:confirm?policy?.expiry:null}).then(p=>{
      setPolicy(p);setConfirming(false);setError("");
      if(p.deleted)onDeleted();
      if(days!==undefined||p.deleted)window.dispatchEvent(new CustomEvent("retention-changed",{detail:{id,deleted:p.deleted}}));
@@ -24,10 +24,10 @@ export function Retention({id,pt,onDeleted}:{id:string;pt:boolean;onDeleted:()=>
    window.addEventListener("retention-changed",changed);
    return ()=>{clearInterval(timer);window.removeEventListener("retention-changed",changed)};
  },[id]);
- if(error)return <p role="alert">{error}</p>;
+ if(error)return <p role="alert">{error} <button onClick={()=>check()}>{pt?"Verificar novamente":"Refresh"}</button></p>;
  if(!policy)return null;
  return <div className="filters">
-   <span>{pt?"Revisar áudio":"Review audio"} · {policy.expiry<0?pt?"Sem prazo":"No deadline":new Date(policy.expiry).toLocaleDateString()}</span>
+   <span>{pt?"Revisar áudio":"Review audio"} · {policy.invalid?(pt?"Prazo inválido. Escolha um novo prazo.":"Invalid deadline. Set a new deadline."):policy.expiry<0?pt?"Sem prazo":"No deadline":new Date(policy.expiry).toLocaleDateString()}</span>
    <select value="" onChange={e=>check(Number(e.target.value))}>
      <option value="" disabled>{pt?"Alterar prazo":"Set deadline"}</option>
      <option value="-1">{pt?"Nunca apagar":"Keep forever"}</option>

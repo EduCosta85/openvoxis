@@ -16,11 +16,23 @@ const doc=w.document;
 const speaker="voice-"+"a".repeat(32);
 let speakerName="Sam",added=false;
 const region=JSON.stringify(["Sam",[1280,800,120,80,980,620]]);
-let snapshot=null;
+let snapshot=null,accessChecks=0,confirmed=null;
 let counter=0;
 w.navigator.clipboard={writeText:async v=>{copied=v}};
 w.__TAURI_INTERNALS__={convertFileSrc:path=>"file://"+path,transformCallback:()=>++counter,invoke:async(cmd,a={})=>{
  switch(cmd){
+  case "due_audio":return !queued&&row?.status==="completed"?[row.id]:[];
+  case "retention":
+    if(a.confirm){confirmed=a;throw "Audio is protected or the deadline changed"}
+    return {expiry:1000,due:true,eligible:true,deleted:false,invalid:false};
+  case "resources":return [0,0,0,null,{}, {},null];
+  case "capture_access":return {microphone:"allowed",screen:true,accessibility:++accessChecks>1};
+  case "retry_ocr":{
+    const [item]=JSON.parse(extras.screens);
+    assert.equal(a.expected,item.path);
+    extras.screens=JSON.stringify([{...item,text:"Recovered slide",error:null}]);
+    return;
+  }
   case "available_windows":return [["12/3","Teams"]];
   case "share_signal":assert.equal(a.region,true);return region;
   case "add_screen":snapshot=a;return null;
@@ -70,6 +82,19 @@ async function run(){
    assert.equal(find("label","Live text"),undefined);
    return;
  }
+ if(!queued){
+   await click(find("summary","Local diagnostics"));
+   assert.match(doc.body.textContent,/Accessibility for Teams sharing detection · No access/);
+   const language=doc.querySelector('option[value="pt-BR"]').parentElement;
+   language.value="pt-BR";language.dispatchEvent(new w.Event("change",{bubbles:true}));await wait();
+   assert.match(doc.body.textContent,/Acessibilidade para detectar compartilhamento no Teams · Sem acesso/);
+   await click(find("button","Verificar permissões novamente"));
+   assert.match(doc.body.textContent,/Acessibilidade para detectar compartilhamento no Teams · Permitido/);
+   language.value="en";language.dispatchEvent(new w.Event("change",{bubbles:true}));await wait();
+   assert.match(doc.body.textContent,/Accessibility for Teams sharing detection · Allowed/);
+   await click(find("summary","Local diagnostics"));
+   extras.screens=JSON.stringify([{path:"screen-1.png",at:6.5,error:"OCR failed",text:""}]);
+ }
  await click(find("label","Microphone").querySelector("input"));
  await click(find("summary","Prepare meeting"));
  await input(find("label","Agenda,").querySelector("textarea"),"First\nSecond");
@@ -85,6 +110,9 @@ async function run(){
  assert.deepEqual(JSON.parse(extras.assistant).covered,["First"]);
  if(!queued){
    await click(find("summary","Screens and recognized text"));
+   await click(find("button","Retry text recognition"));
+   assert.ok(doc.body.textContent.includes("Recovered slide"));
+   assert.equal(find("button","Retry text recognition"),undefined);
    await click(find("button","List visible windows"));
    const select=doc.querySelector('select[aria-label="Window"]');
    select.value="12/3";select.dispatchEvent(new w.Event("change",{bubbles:true}));await wait();
@@ -104,6 +132,14 @@ async function run(){
    assert.equal(doc.querySelector("progress"),null);
    return;
  }
+ await click(find("summary","Expired audio"));
+ await click(find("button","Delete expired audio"));
+ assert.equal(confirmed,null);
+ await click(find("button","Confirm permanent deletion"));
+ assert.equal(confirmed.id,row.id);
+ assert.equal(confirmed.expectedExpiry,1000);
+ assert.match(doc.body.textContent,/deadline changed/);
+ await click(find("button","Refresh"));
  await click(find("summary","Details and notes"));
  await click(find("button","Name speaker"));
  await input(find("label","Name across all meetings").querySelector("input"),"Renamed");

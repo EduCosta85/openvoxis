@@ -368,32 +368,7 @@ pub async fn describe_frame(
         .to_string();
     let state = app.state::<App>();
     let python = models::python(state.3.parent().ok_or("Missing data directory")?)?;
-    let dir = state.3.join(&key);
-    let raw = state
-        .0
-        .lock()
-        .map_err(|_| "Storage unavailable")?
-        .get(&key, "screens")
-        .map_err(|e| e.to_string())?;
-    let events: Vec<Value> = serde_json::from_str(&raw).map_err(|e| e.to_string())?;
-    let path = PathBuf::from(
-        events
-            .iter()
-            .find(|e| e["path"].as_str() == Some(expected.as_str()))
-            .and_then(|item| item["path"].as_str())
-            .ok_or("Missing image")?,
-    );
-    if dir.is_symlink()
-        || path.parent() != Some(&dir)
-        || !path.is_file()
-        || path.is_symlink()
-        || !path
-            .file_name()
-            .is_some_and(|name| name.to_string_lossy().starts_with("screen-"))
-        || path.extension().is_none_or(|ext| ext != "png")
-    {
-        return Err("Invalid screen path".into());
-    }
+    let path = stored_image(&state, &key, &expected)?;
     let image = path.clone();
     let output = tauri::async_runtime::spawn_blocking(move || {
         std::process::Command::new(python)
@@ -785,4 +760,100 @@ fn screen_terms_never_invent_speech() {
     );
     assert_eq!(apply_case("", frames, glossary), "");
     assert_eq!(apply_case(text, "bad", "bad"), text);
+}
+
+fn stored_image(state: &App, key: &str, expected: &str) -> Result<PathBuf, String> {
+    let dir = state.3.join(key);
+    let raw = state
+        .0
+        .lock()
+        .map_err(|_| "Storage unavailable")?
+        .get(key, "screens")
+        .map_err(|e| e.to_string())?;
+    let events: Vec<Value> = serde_json::from_str(&raw).map_err(|e| e.to_string())?;
+    let path = PathBuf::from(
+        events
+            .iter()
+            .find(|e| e["path"].as_str() == Some(expected))
+            .and_then(|item| item["path"].as_str())
+            .ok_or("Missing image")?,
+    );
+    if dir.is_symlink()
+        || path.parent() != Some(&dir)
+        || !path.is_file()
+        || path.is_symlink()
+        || !path
+            .file_name()
+            .is_some_and(|name| name.to_string_lossy().starts_with("screen-"))
+        || path.extension().is_none_or(|ext| ext != "png")
+    {
+        return Err("Invalid screen path".into());
+    }
+
+    Ok(path)
+}
+
+fn repair_text(events: &mut [Value], expected: &str, text: String) -> Result<(), String> {
+    let frame = events
+        .iter_mut()
+        .find(|e| {
+            e["path"].as_str() == Some(expected)
+                && e["error"].is_string()
+                && e["text"].as_str() == Some("")
+        })
+        .ok_or("Image removed or already repaired")?;
+    frame["text"] = Value::String(text);
+    frame["error"] = Value::Null;
+    Ok(())
+}
+
+#[tauri::command]
+pub async fn retry_ocr(app: tauri::AppHandle, id: String, expected: String) -> Result<(), String> {
+    let key = uuid::Uuid::parse_str(&id)
+        .map_err(|e| e.to_string())?
+        .to_string();
+    let state = app.state::<App>();
+    let path = stored_image(&state, &key, &expected)?;
+    let text = tauri::async_runtime::spawn_blocking(move || read(&path))
+        .await
+        .map_err(|e| e.to_string())??;
+    // Re-read after OCR so concurrent descriptions, captures and deletions win.
+    let db = state.0.lock().map_err(|_| "Storage unavailable")?;
+    let raw = db.get(&key, "screens").map_err(|e| e.to_string())?;
+    let mut events: Vec<Value> = serde_json::from_str(&raw).map_err(|e| e.to_string())?;
+    repair_text(&mut events, &expected, text)?;
+    db.put(&key, "screens", &json!(events).to_string())
+        .map_err(|e| e.to_string())
+}
+
+#[test]
+fn retry_preserves_timing_and_never_restores_removed_images() {
+    let mut events =
+        [json!({"at":2.5,"path":"a","text":"","error":"failed","description":"Chart"})];
+    assert!(repair_text(&mut events, "b", "wrong".into()).is_err());
+    repair_text(&mut events, "a", "Words".into()).unwrap();
+    assert_eq!(
+        events[0],
+        json!({"at":2.5,"path":"a","text":"Words","error":null,"description":"Chart"})
+    );
+    assert!(repair_text(&mut events, "a", "overwrite".into()).is_err());
+    events[0]["path"] = Value::Null;
+    assert!(repair_text(&mut events, "a", "restore".into()).is_err());
+}
+
+#[tauri::command]
+pub fn capture_access() -> Value {
+    #[cfg(target_os = "macos")]
+    {
+        extern "C" {
+            fn ov_capture_access() -> i32;
+        }
+        let flags = unsafe { ov_capture_access() };
+        let microphone = ["unknown", "allowed", "denied", "restricted"][(flags & 3) as usize];
+        json!({"microphone":microphone,"screen":flags&4!=0,"accessibility":flags&8!=0})
+    }
+    #[cfg(not(target_os = "macos"))]
+    {
+        Value::Null
+    }
 }

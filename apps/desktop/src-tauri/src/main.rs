@@ -253,6 +253,8 @@ fn main() {
             inputs,
             live::live_text,
             screen::add_screen,
+            screen::retry_ocr,
+            screen::capture_access,
             screen::available_windows,
             screen::share_signal,
             screen::share_event,

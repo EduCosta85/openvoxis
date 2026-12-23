@@ -37,3 +37,11 @@ On the development cases, the local 0.5B model with explicit statement recovery 
 ## Incoming Teams presentations
 
 Choose a visible Teams window during recording, enable sharing detection and opt into automatic cropping. The app looks for a single shared-content element labeled in English or Portuguese. A local Stop sharing button alone cannot identify incoming slide bounds. Missing, small, ambiguous or nearly full-window regions pause automatic snapshots. The crop stays inside any manual margins. A second check after capture discards changed frames before OCR. This is experimental. Overlays within the shared area can still appear in saved images. Verify with a consented presentation, a presenter change, opening chat, resizing and ending the share on each OS.
+
+## Permissions, OCR recovery and retention
+
+On macOS, open Local diagnostics to check the running application's microphone, screen and Accessibility permissions without requesting access. Recheck after changing settings. Screen recording access alone does not establish system audio permission. Windows shows guidance for desktop microphone settings.
+
+If OCR failed, stop periodic snapshots and retry recognition on the saved image. The operation preserves the timestamp and any figure description. A deleted image cannot be restored by a late OCR response.
+
+The expired audio confirmation checks the meeting ID and displayed deadline again. A malformed deadline requires an explicit replacement. Invalid saved model preferences block expiry deletion. A changed deadline or pending review requires refreshing before another attempt.
