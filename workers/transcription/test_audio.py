@@ -10,6 +10,17 @@ from transcribe import language_for, audio_parts, decode_parts
 
 
 class DecodeAudio(unittest.TestCase):
+    def test_preview_excludes_long_silence_and_clipped_audio(self):
+        import numpy as np
+        import runpy
+        preview = runpy.run_path(str(Path(__file__).resolve().parents[1] / "speakers/identify.py"))["preview_interval"]
+        audio = np.zeros(48000 * 8, dtype=np.float32)
+        self.assertIsNone(preview(audio, np))
+        audio[:96000] = 1
+        self.assertIsNone(preview(audio, np))
+        audio[144000:336000] = 0.2
+        self.assertEqual(preview(audio, np), (3.0, 4.0))
+
     def test_parts_cover_every_frame_and_cut_inside_silence(self):
         with tempfile.TemporaryDirectory() as tmp:
             path = Path(tmp) / "long.wav"

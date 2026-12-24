@@ -17,4 +17,8 @@ class Votes(unittest.TestCase):
         self.assertEqual(samples, {})
         example(samples, "abc", "system", 4.5, 8)
         example(samples, "abc", "mic", 10, 2)
-        self.assertEqual(samples, {"abc": ("system", 4500, 6000)})
+        self.assertEqual(samples, {"abc": [("system", 4500, 6000)]})
+        for start, length in [(15, 2), (20, 3), (30, 4)]:
+            example(samples, "abc", "mic", start, length)
+        self.assertEqual(samples["abc"], [("system", 4500, 6000), ("mic", 30000, 4000),
+                                          ("mic", 20000, 3000)])

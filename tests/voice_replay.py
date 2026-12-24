@@ -52,6 +52,13 @@ def run(args, folder):
             raise RuntimeError("Expected speech on both tracks with three distinct speakers")
         if expected is not None and order != expected:
             raise RuntimeError("Speaker order changed across meetings")
+        for key in order:
+            previews = result["examples"].get(key, [])
+            if not 1 <= len(previews) <= 3:
+                raise RuntimeError("Missing or excessive voice previews")
+            for track, start, size in previews:
+                if track not in ("mic", "system") or start < 0 or not 1000 <= size <= 6000 or start + size > 26000:
+                    raise RuntimeError("Invalid voice preview bounds")
         expected = order
 
 

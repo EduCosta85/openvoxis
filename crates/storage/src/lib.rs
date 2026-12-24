@@ -17,7 +17,7 @@ impl Store {
  session TEXT REFERENCES demos(id) ON DELETE CASCADE,
  voice TEXT REFERENCES voices(id) ON DELETE CASCADE,
  channel TEXT CHECK(channel IN ('mic','system')), start INTEGER CHECK(start>=0),
- length INTEGER CHECK(length BETWEEN 1000 AND 6000), PRIMARY KEY(session,voice));
+ length INTEGER CHECK(length BETWEEN 1000 AND 6000), PRIMARY KEY(session,voice,channel,start));
  CREATE TABLE IF NOT EXISTS extras(
  id TEXT REFERENCES demos(id) ON DELETE CASCADE,key TEXT,value TEXT,PRIMARY KEY(id,key));
  CREATE TABLE IF NOT EXISTS queue(
@@ -29,7 +29,26 @@ impl Store {
  DROP TRIGGER IF EXISTS dequeue_update;
  DROP TRIGGER IF EXISTS dequeue_insert;
  UPDATE demos SET state='interrupted' WHERE state='running';
- COMMIT;",
+ ",
+        )?;
+        // Upgrade the original single-reference key in the same startup transaction.
+        if conn.query_row(
+            "SELECT pk FROM pragma_table_info('examples') WHERE name='start'",
+            [],
+            |row| row.get::<_, i64>(0),
+        )? == 0
+        {
+            conn.execute_batch("ALTER TABLE examples RENAME TO previous_examples;
+                CREATE TABLE examples(
+                 session TEXT REFERENCES demos(id) ON DELETE CASCADE,
+                 voice TEXT REFERENCES voices(id) ON DELETE CASCADE,
+                 channel TEXT CHECK(channel IN ('mic','system')), start INTEGER CHECK(start>=0),
+                 length INTEGER CHECK(length BETWEEN 1000 AND 6000), PRIMARY KEY(session,voice,channel,start));
+                INSERT INTO examples SELECT session,voice,channel,start,length FROM previous_examples;
+                DROP TABLE previous_examples;")?;
+        }
+        conn.execute_batch(
+            "CREATE INDEX IF NOT EXISTS voice_examples ON examples(voice,length DESC); COMMIT;",
         )?;
         Ok(Self(conn))
     }
@@ -308,7 +327,7 @@ impl Store {
         id: &str,
         text: &str,
         pairs: Vec<(String, String)>,
-        examples: std::collections::HashMap<String, (String, u64, u64)>,
+        examples: std::collections::HashMap<String, Vec<(String, u64, u64)>>,
     ) -> Result<()> {
         if text.trim().is_empty() {
             return Err(rusqlite::Error::InvalidQuery);
@@ -325,11 +344,16 @@ impl Store {
             )?;
         }
         tx.execute("DELETE FROM examples WHERE session=?1", [id])?;
-        for (voice, (source, start, length)) in examples {
-            tx.execute(
+        for (voice, previews) in examples {
+            if previews.len() > 3 {
+                return Err(rusqlite::Error::InvalidQuery);
+            }
+            for (source, start, length) in previews {
+                tx.execute(
                 "INSERT INTO examples(session,voice,channel,start,length) VALUES(?1,?2,?3,?4,?5)",
                 params![id, voice, source, start, length],
             )?;
+            }
         }
         tx.execute("INSERT INTO details(id,transcript) VALUES(?1,?2) ON CONFLICT(id) DO UPDATE SET transcript=excluded.transcript",params![id,text])?;
         tx.execute("DELETE FROM queue WHERE id=?1", [id])?;
@@ -374,10 +398,13 @@ impl Store {
             if source == target {
                 return Err(rusqlite::Error::InvalidQuery);
             }
-            tx.execute("INSERT INTO examples(session,voice,channel,start,length)
+            tx.execute(
+                "INSERT INTO examples(session,voice,channel,start,length)
                 SELECT session,?2,channel,start,length FROM examples WHERE voice=?1
-                ON CONFLICT(session,voice) DO UPDATE SET channel=excluded.channel,start=excluded.start,length=excluded.length
-                WHERE excluded.length>examples.length",params![source,target])?;
+                ON CONFLICT(session,voice,channel,start) DO UPDATE SET length=excluded.length
+                WHERE excluded.length>examples.length",
+                params![source, target],
+            )?;
             if tx.execute(
                 "DELETE FROM voices WHERE id=?1 AND EXISTS(SELECT 1 FROM voices WHERE id=?2)",
                 params![source, target],
@@ -410,7 +437,7 @@ fn merging_updates_previous_sessions_and_failed_publish_rolls_back() {
         id,
         "[00:00] voice-abcdef: demo",
         profiles,
-        [("voice-abcdef".into(), ("mic".into(), 1200, 3000))].into(),
+        [("voice-abcdef".into(), vec![("mic".into(), 1200, 3000)])].into(),
     )
     .unwrap();
     db.enqueue(id).unwrap();
@@ -561,7 +588,12 @@ fn voice_group_merges_atomically_and_keeps_longer_example() {
     let examples = keys
         .iter()
         .enumerate()
-        .map(|(i, k)| (k.to_string(), ("mic".into(), 0, 1000 * (1 + i as u64))))
+        .map(|(i, k)| {
+            (
+                k.to_string(),
+                vec![("mic".into(), 0, 1000 * (1 + i as u64))],
+            )
+        })
         .collect();
     db.publish_voices(&id, "[00:01] voice-222222: sample", bank, examples)
         .unwrap();
@@ -610,4 +642,56 @@ fn interrupted_manual_recording_can_recover_without_starting_transcription() {
     db.recovered(&id, 2000).unwrap();
     assert!(db.pending().unwrap().is_empty());
     assert_eq!(db.list(0).unwrap()[0].duration_ms, 2000);
+}
+
+#[test]
+fn migrates_old_voice_examples_and_keeps_three_per_session() {
+    let path = std::env::temp_dir().join(format!("{}.sqlite", uuid::Uuid::new_v4()));
+    let key = "voice-abcdef";
+    let id;
+    {
+        let db = Store::open(&path).unwrap();
+        db.start(0).unwrap();
+        id = db.list(1).unwrap()[0].id.clone();
+        db.stop(&id, 30000).unwrap();
+        db.0.execute_batch("DROP TABLE examples;
+          CREATE TABLE examples(session TEXT,voice TEXT,channel TEXT,start INTEGER,length INTEGER,PRIMARY KEY(session,voice));
+          INSERT INTO voices VALUES('voice-abcdef','Sam','[]');").unwrap();
+        db.0.execute(
+            "INSERT INTO examples VALUES(?1,?2,'mic',1200,2000)",
+            params![id, key],
+        )
+        .unwrap();
+    }
+    {
+        let mut db = Store::open(&path).unwrap();
+        assert_eq!(
+            db.examples(key).unwrap(),
+            vec![(id.clone(), "mic".into(), 1200, 2000)]
+        );
+        let refs = vec![
+            ("mic".into(), 1200, 2000),
+            ("system".into(), 5000, 4000),
+            ("mic".into(), 12000, 5000),
+        ];
+        db.publish_voices(&id, "demo", vec![], [(key.into(), refs)].into())
+            .unwrap();
+        assert!(db
+            .publish_voices(
+                &id,
+                "changed",
+                vec![],
+                [(key.into(), vec![("mic".into(), 0, 1500); 4])].into()
+            )
+            .is_err());
+    }
+    {
+        let db = Store::open(&path).unwrap();
+        let refs = db.examples(key).unwrap();
+        assert_eq!(refs.len(), 3);
+        assert_eq!(refs[0].2, 12000);
+        db.delete(&id).unwrap();
+        assert!(db.examples(key).unwrap().is_empty());
+    }
+    std::fs::remove_file(path).unwrap();
 }

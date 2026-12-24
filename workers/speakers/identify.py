@@ -21,10 +21,40 @@ def choose(scores, minimum=0.55, margin=0.08):
 
 
 def example(samples, key, source, start, duration):
-    # Keep only timing and channel. Deleting the WAV also removes the preview.
+    # References only. Never keep two previews covering the same utterance.
     length = min(6000, int(duration * 1000))
-    if length >= 1000 and (key not in samples or samples[key][2] < length):
-        samples[key] = (source, max(0, int(start * 1000)), length)
+    if length < 1000:
+        return
+    candidate = (source, max(0, int(start * 1000)), length)
+    ranked = sorted([*samples.get(key, []), candidate], key=lambda x: (-x[2], x[1]))
+    selected = []
+    for channel, at, size in ranked:
+        if all(at >= t + n or at + size <= t for _, t, n in selected):
+            selected.append((channel, at, size))
+        if len(selected) == 3:
+            break
+    samples[key] = selected
+
+
+def preview_interval(audio, np):
+    # Prefer a contiguous stretch with speech, little silence and no sustained clipping.
+    blocks = audio[:len(audio) // 4800 * 4800].reshape(-1, 4800)
+    loud = np.sqrt(np.mean(blocks * blocks, axis=1))
+    usable = (loud >= 0.003) & (np.mean(np.abs(blocks) >= 0.999, axis=1) < 0.01)
+    active = np.flatnonzero(usable)
+    if len(active) < 6:
+        return None
+    runs = np.split(active, np.flatnonzero(np.diff(active) > 5) + 1)
+    best = None
+    for run in runs:
+        for first in run:
+            window = run[(run >= first) & (run < first + 60)]
+            size = int(window[-1] - first + 1)
+            if size >= 10 and len(window) * 2 >= size:
+                score = (len(window), -size, -int(first))
+                if best is None or score > best[0]:
+                    best = (score, int(first) / 10, size / 10)
+    return best[1:] if best else None
 
 
 class Voices:
@@ -67,12 +97,12 @@ class Voices:
                 pair.append(vector / norm)
         scores = [[float(a @ b) for a, b in zip(pair, previous)] for previous in self.bank.values()]
         index = choose(scores, minimum=int(os.getenv("OPENVOXIS_MINIMUM", "55")) / 100)
+        key = list(self.bank)[index] if index is not None else "voice-" + uuid.uuid4().hex
+        interval = preview_interval(audio, np)
+        if interval:
+            example(self.examples, key, path.stem, start + interval[0], interval[1])
         if index is not None:
-            key = list(self.bank)[index]
-            example(self.examples, key, path.stem, start, len(audio) / 48000)
             return key
-        key = "voice-" + uuid.uuid4().hex
-        example(self.examples, key, path.stem, start, len(audio) / 48000)
         self.bank[key] = pair
         self.new[key] = [x.tolist() for x in pair]
         return key

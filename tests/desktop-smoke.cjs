@@ -14,6 +14,10 @@ Object.defineProperty(w.navigator,"language",{value:"en-US"});
 const broken=process.argv.includes("--broken");
 const doc=w.document;
 const speaker="voice-"+"a".repeat(32);
+let clipIndex=-1,released=0;
+w.URL.createObjectURL=()=>"blob:preview";
+w.URL.revokeObjectURL=()=>released++;
+w.HTMLMediaElement.prototype.play=async()=>{};
 let speakerName="Sam",added=false;
 const region=JSON.stringify(["Sam",[1280,800,120,80,980,620]]);
 let snapshot=null,accessChecks=0,confirmed=null;
@@ -39,6 +43,8 @@ w.__TAURI_INTERNALS__={convertFileSrc:path=>"file://"+path,transformCallback:()=
   case "available_windows":return [["12/3","Teams"]];
   case "share_signal":assert.equal(a.region,true);return region;
   case "add_screen":snapshot=a;return null;
+  case "voice_example":return 3;
+  case "voice_clip":clipIndex=a.index;return new w.ArrayBuffer(64);
   case "voice_bank":
     if(a.id){assert.equal(a.id,speaker);speakerName=a.name}
     return [[speaker,speakerName]];
@@ -109,6 +115,16 @@ async function run(){
    language.value="en";language.dispatchEvent(new w.Event("change",{bubbles:true}));await wait();
    assert.match(doc.body.textContent,/Accessibility for Teams sharing detection · Allowed/);
    await click(find("summary","Local diagnostics"));
+   await click(find("summary","Voice library"));
+   const bank=find("summary","Voice library").parentNode.querySelector("select");
+   bank.value=speaker;bank.dispatchEvent(new w.Event("change",{bubbles:true}));await wait();
+   await click(find("button","Listen · Sam · 1"));
+   assert.equal(clipIndex,0);
+   await click(find("button","Listen · Sam · 3"));
+   assert.equal(clipIndex,2);
+   await click(find("button","Stop · Sam · 3"));
+   assert.equal(released,2);
+   await click(find("summary","Voice library"));
    await click(find("button","Import files"));
    assert.match(doc.body.textContent,/Importing 2 . 3 · test.mp4/);
    await click(find("button","Cancel import"));

@@ -36,7 +36,7 @@ For a developer-managed setup, install a Python 3.13 environment with `uv sync -
 
 Local diagnostics → Transcription model lets you select a trusted local directory or explicitly download multilingual Whisper weights via Hugging Face. Downloads require network access. The app loads downloaded weights on CPU before saving the selection. This overrides OPENVOXIS_MODEL until you restore the environment setting. Cached weights remain on disk. Choose a separate lightweight model for live text or share the final model. Speech settings control minimum silence, speaker similarity and cross-channel text deduplication.
 
-When speaker identification is enabled, new transcripts can provide voice previews for comparing profiles before merging. A preview references a segment of the original recording up to six seconds long. No audio copy is stored. Removing the source recording makes that excerpt unavailable. Voice embeddings remain in the voice library.
+When speaker identification is enabled, new transcripts can provide voice previews for comparing profiles before merging. Up to three non-overlapping previews can come from one meeting. Each references one to six seconds of the original recording. The desktop app reads just that range into memory for playback. Existing single previews remain available after upgrade. Run transcription again with speaker identification enabled to find more excerpts. No audio copy is stored. Removing the source recording makes that excerpt unavailable. Voice embeddings remain in the voice library.
 
 | Variable | Purpose |
 | --- | --- |

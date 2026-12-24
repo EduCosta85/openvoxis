@@ -5,6 +5,8 @@ mod live;
 mod media;
 mod meeting;
 mod models;
+mod preview;
+use preview::{voice_clip, voice_example};
 mod screen;
 use meeting_core::{Clock, Session};
 use platform::capture::Capture;
@@ -248,6 +250,7 @@ fn main() {
             transcribe,
             voice_bank,
             voice_example,
+            voice_clip,
             assistant,
             jobs::cancel_assistant,
             inputs,
@@ -607,32 +610,6 @@ async fn assistant(
 #[tauri::command]
 fn inputs() -> Result<Vec<(String, String)>, String> {
     platform::capture::inputs()
-}
-
-#[tauri::command]
-fn voice_example(app: State<App>, id: String) -> Result<Vec<(String, u64, u64)>, String> {
-    let mut found = vec![];
-    let choices = app
-        .0
-        .lock()
-        .map_err(|_| "Storage unavailable")?
-        .examples(&id)
-        .map_err(|e| e.to_string())?;
-    for (session, source, start, length) in choices {
-        if uuid::Uuid::parse_str(&session).is_err() || !matches!(source.as_str(), "mic" | "system")
-        {
-            continue;
-        }
-        let dir = app.3.join(session);
-        let path = dir.join(format!("{source}.wav"));
-        if !dir.is_symlink() && !path.is_symlink() && path.is_file() {
-            found.push((path.to_string_lossy().into_owned(), start, length));
-            if found.len() == 3 {
-                break;
-            }
-        }
-    }
-    Ok(found)
 }
 
 #[tauri::command]
