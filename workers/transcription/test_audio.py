@@ -17,16 +17,21 @@ class DecodeAudio(unittest.TestCase):
             with wave.open(str(path), "wb") as out:
                 out.setparams((1, 2, 48000, 0, "NONE", "NONE"))
                 out.writeframes(pcm)
-            restored = bytearray()
+            import numpy as np
+            expected = decode_audio(str(path), sampling_rate=16000)
+            offset = 0
             offsets = []
-            for buf, at, duration in audio_parts(path, seconds=4):
+            addresses = set()
+            for buf, at, duration in audio_parts(path, seconds=5):
                 self.assertEqual(duration, 9.5)
-                self.assertAlmostEqual(at, len(restored) / 96000)
+                self.assertAlmostEqual(at, offset / 16000)
                 offsets.append(at)
-                with wave.open(buf, "rb") as part:
-                    self.assertLessEqual(part.getnframes(), 4 * 48000)
-                    restored.extend(part.readframes(part.getnframes()))
-            self.assertEqual(restored, pcm)
+                addresses.add(buf.ctypes.data)
+                self.assertLessEqual(len(buf), 5 * 16000)
+                np.testing.assert_array_equal(buf, expected[offset:offset + len(buf)])
+                offset += len(buf)
+            self.assertEqual(offset, len(expected))
+            self.assertEqual(len(addresses), 1)
             self.assertTrue(3 < offsets[1] < 3.5)
             path.write_bytes(path.read_bytes()[:-48000])
             with self.assertRaisesRegex(ValueError, "Truncated"):

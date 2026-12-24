@@ -93,46 +93,59 @@ def aligned_turns(segments):
 
 
 def audio_parts(path, seconds=300):
-    """Bound decoder memory and partition PCM at a quiet interval without dropping frames."""
-    from io import BytesIO
+    """Reuse a mono 16 kHz buffer. The consumer must finish each part before advancing."""
+    import av
     import numpy as np
+    rate = 16000
+    limit = seconds * rate
     with wave.open(str(path), "rb") as source:
-        rate, length = source.getframerate(), source.getnframes()
-        if (source.getnchannels(), rate, source.getsampwidth()) != (1, 48000, 2):
+        if (source.getnchannels(), source.getframerate(), source.getsampwidth()) != (1, 48000, 2):
             raise ValueError("Expected 48 kHz mono PCM16")
-        limit = rate * seconds
-        if length <= limit:
-            yield str(path), 0, length / rate
+        length = source.getnframes()
+        duration = length / 48000
+        if duration <= seconds:
+            yield str(path), 0, duration
             return
-        start = 0
-        while start < length:
-            end = min(length, start + limit)
-            if end < length:
-                # Pick the quietest 400 ms near the end. Avoid tiny final parts.
-                end = min(end, length - min(2 * rate, limit // 4))
-                span = min(20 * rate, limit // 2)
-                source.setpos(end - span)
-                pcm = np.frombuffer(source.readframes(span), dtype="<i2").astype("float32")
-                if len(pcm) != span:
+        # Keep one resampler for the track so filtering is continuous across cuts.
+        resampler = av.AudioResampler(format="s16", layout="mono", rate=rate)
+        buf = np.empty(limit, dtype=np.float32)
+        used = offset = 0
+        remaining = length
+        while True:
+            frame = None
+            if remaining:
+                raw = source.readframes(min(48000, remaining))
+                if not raw or len(raw) % 2:
                     raise ValueError("Truncated WAV")
-                power = np.square(pcm).reshape(-1, rate // 10).mean(axis=1)
-                scores = np.convolve(power, np.ones(4), mode="valid")
-                index = len(scores) - 1 - int(np.argmin(scores[::-1]))
-                end = end - span + (index + 2) * (rate // 10)
-            source.setpos(start)
-            with BytesIO() as buf:
-                with wave.open(buf, "wb") as part:
-                    part.setparams((1, 2, rate, 0, "NONE", "NONE"))
-                    remaining = end - start
-                    while remaining:
-                        raw = source.readframes(min(remaining, rate))
-                        if not raw or len(raw) % 2:
-                            raise ValueError("Truncated WAV")
-                        part.writeframesraw(raw)
-                        remaining -= len(raw) // 2
-                buf.seek(0)
-                yield buf, start / rate, length / rate
-            start = end
+                remaining -= len(raw) // 2
+                frame = av.AudioFrame.from_ndarray(np.frombuffer(raw, dtype="<i2").reshape(1, -1),
+                                                   format="s16", layout="mono")
+                frame.sample_rate = 48000
+            for part in resampler.resample(frame):
+                samples = part.to_ndarray().ravel()
+                while len(samples):
+                    count = min(len(samples), limit - used)
+                    np.multiply(samples[:count], 1 / 32768, out=buf[used:used + count])
+                    used += count
+                    samples = samples[count:]
+                    if used == limit:
+                        # Cut inside a low-energy 400 ms interval. Keep at least
+                        # one second for a trailing part and carry all unconsumed audio.
+                        stop = limit - rate
+                        span = min(20 * rate, limit // 2)
+                        tail = buf[stop - span:stop]
+                        power = np.square(tail).reshape(-1, rate // 10).mean(axis=1)
+                        scores = np.convolve(power, np.ones(4), mode="valid")
+                        index = len(scores) - 1 - int(np.argmin(scores[::-1]))
+                        end = stop - span + (index + 2) * (rate // 10)
+                        yield buf[:end], offset / rate, duration
+                        used -= end
+                        offset += end
+                        buf[:used] = buf[end:limit]
+            if frame is None:
+                break
+        if used:
+            yield buf[:used], offset / rate, duration
 
 
 def decode_parts(model, path, language, voices, bounded):
