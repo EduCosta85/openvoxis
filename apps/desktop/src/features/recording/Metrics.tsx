@@ -19,7 +19,7 @@ export function Metrics({pt}:{pt:boolean}){
    return ()=>{done=true;clearTimeout(timer)}
  },[]);
  const latest=samples.at(-1);
- const roles:Record<string,string>=pt?{desktop:"Aplicativo",live:"Ao vivo",final:"Transcrição final",assistant:"Assistente",other:"Outros"}:{desktop:"Desktop",live:"Live",final:"Final transcription",assistant:"Assistant",other:"Other"};
+ const roles:Record<string,string>=pt?{import:"Importação",desktop:"Aplicativo",live:"Ao vivo",final:"Transcrição final",assistant:"Assistente",other:"Outros"}:{import:"Import",desktop:"Desktop",live:"Live",final:"Final transcription",assistant:"Assistant",other:"Other"};
  const seconds=(n:number|null)=>n===null?"—":n.toFixed(2)+" s";
  if(!latest||error)return <p>{error||"…"}</p>;
  return <div className="filters">

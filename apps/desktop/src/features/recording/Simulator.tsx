@@ -11,7 +11,7 @@ import {Screens,ScreenCard} from "./Screens";
 import {Retention,DueAudio} from "./Retention";
 import {Voices,voices,showNames,type Profiles} from "./Voices";
 import {Assistant} from "./Assistant";
-import {invoke,convertFileSrc} from "@tauri-apps/api/core";
+import {Channel,invoke,convertFileSrc} from "@tauri-apps/api/core";
 import {useEffect, useState, useRef, useMemo} from "react";
 import {sessions, type Session} from "../../ipc/sessions";
 import {messages} from "../../locales";
@@ -169,15 +169,28 @@ export function Simulator() {
   }
 
   const [importScreens,setImportScreens]=useState(false);
+  type ImportStep={index:number;total:number;file:string};
+  const [importStep,setImportStep]=useState<ImportStep>();
+  const importKey=useRef("");
+  const [stoppingImport,setStoppingImport]=useState(false);
+  async function cancelImport(){
+    setStoppingImport(true);
+    try{await invoke("cancel_assistant",{key:importKey.current})}
+    catch(e){setStoppingImport(false);setError(String(e))}
+  }
   async function importFiles(){
     setBusy(true);
     try{
-      const failed=await invoke<string[]>("import_files",{zone,screens:importScreens});
+      const key=crypto.randomUUID();
+      importKey.current=key;
+      const updates=new Channel<ImportStep>();
+      updates.onmessage=value=>{if(importKey.current===key)setImportStep(value)};
+      const failed=await invoke<string[]>("import_files",{zone,screens:importScreens,key,updates});
       setImportScreens(false);
       setFailures(failed);
       await run("list");
     }catch(e){setFailures([String(e)])}
-    finally{setBusy(false)}
+    finally{importKey.current="";setImportStep(undefined);setStoppingImport(false);setBusy(false)}
   }
 
   async function run(action: "start" | "stop" | "list") {
@@ -337,6 +350,12 @@ export function Simulator() {
       <label><input type="checkbox" checked={importScreens} disabled={busy||!!active||!!job} onChange={e=>setImportScreens(e.target.checked)}/>{pt?"Incluir telas e OCR do Recorder":"Include Recorder screenshots and OCR"}</label>
       <button disabled={busy||!!active||!!job} onClick={importFiles}>{pt?"Importar arquivos":"Import files"}</button>
     </div>
+    {importStep&&<section>
+      <p role="status">{pt?"Importando":"Importing"} {importStep.index} / {importStep.total} · {importStep.file}</p>
+      <progress aria-label={pt?"Arquivos processados":"Files processed"} value={importStep.index-1} max={importStep.total}/>
+      <button disabled={stoppingImport} onClick={()=>void cancelImport()}>{stoppingImport?(pt?"Cancelando…":"Cancelling…"):(pt?"Cancelar importação":"Cancel import")}</button>
+      <small>{pt?"As reuniões já importadas serão mantidas.":"Already imported meetings will be kept."}</small>
+    </section>}
     {checks&&!recovery&&!active&&!busy&&!review&&!job&&<DueAudio rows={rows} pt={pt}/>}
     {(!!queued.length||paused||!!job)&&<section>
       <h3>{pt?"Fila de transcrição":"Transcription queue"} · {queued.length}</h3>

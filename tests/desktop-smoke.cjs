@@ -43,6 +43,10 @@ w.__TAURI_INTERNALS__={convertFileSrc:path=>"file://"+path,transformCallback:()=
     if(a.id){assert.equal(a.id,speaker);speakerName=a.name}
     return [[speaker,speakerName]];
   case "queue_state":return queued&&row?.status==="completed"?[[row.id,0]]:[];
+  case "import_files":
+    activeKey=a.key;
+    a.updates.onmessage({index:2,total:3,file:"test.mp4"});
+    return new Promise(resolve=>{cancel=()=>resolve(["previous.wav: invalid track"])});
   case "transcribe":
     assert.ok(a.key);
     activeKey=a.key;
@@ -105,6 +109,12 @@ async function run(){
    language.value="en";language.dispatchEvent(new w.Event("change",{bubbles:true}));await wait();
    assert.match(doc.body.textContent,/Accessibility for Teams sharing detection · Allowed/);
    await click(find("summary","Local diagnostics"));
+   await click(find("button","Import files"));
+   assert.match(doc.body.textContent,/Importing 2 . 3 · test.mp4/);
+   await click(find("button","Cancel import"));
+   assert.match(doc.body.textContent,/previous.wav: invalid track/);
+   assert.equal(find("button","Cancel import"),undefined);
+   await click(find("button","OK"));
    extras.screens=JSON.stringify([{path:"screen-1.png",at:6.5,error:"OCR failed",text:""}]);
  }
  await click(find("label","Microphone").querySelector("input"));

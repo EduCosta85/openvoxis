@@ -92,6 +92,68 @@ def aligned_turns(segments):
         yield pending
 
 
+def audio_parts(path, seconds=300):
+    """Bound decoder memory and partition PCM at a quiet interval without dropping frames."""
+    from io import BytesIO
+    import numpy as np
+    with wave.open(str(path), "rb") as source:
+        rate, length = source.getframerate(), source.getnframes()
+        if (source.getnchannels(), rate, source.getsampwidth()) != (1, 48000, 2):
+            raise ValueError("Expected 48 kHz mono PCM16")
+        limit = rate * seconds
+        if length <= limit:
+            yield str(path), 0, length / rate
+            return
+        start = 0
+        while start < length:
+            end = min(length, start + limit)
+            if end < length:
+                # Pick the quietest 400 ms near the end. Avoid tiny final parts.
+                end = min(end, length - min(2 * rate, limit // 4))
+                span = min(20 * rate, limit // 2)
+                source.setpos(end - span)
+                pcm = np.frombuffer(source.readframes(span), dtype="<i2").astype("float32")
+                if len(pcm) != span:
+                    raise ValueError("Truncated WAV")
+                power = np.square(pcm).reshape(-1, rate // 10).mean(axis=1)
+                scores = np.convolve(power, np.ones(4), mode="valid")
+                index = len(scores) - 1 - int(np.argmin(scores[::-1]))
+                end = end - span + (index + 2) * (rate // 10)
+            source.setpos(start)
+            with BytesIO() as buf:
+                with wave.open(buf, "wb") as part:
+                    part.setparams((1, 2, rate, 0, "NONE", "NONE"))
+                    remaining = end - start
+                    while remaining:
+                        raw = source.readframes(min(remaining, rate))
+                        if not raw or len(raw) % 2:
+                            raise ValueError("Truncated WAV")
+                        part.writeframesraw(raw)
+                        remaining -= len(raw) // 2
+                buf.seek(0)
+                yield buf, start / rate, length / rate
+            start = end
+
+
+def decode_parts(model, path, language, voices, bounded):
+    from types import SimpleNamespace
+    parts = audio_parts(path) if bounded else [(str(path), 0, 0)]
+    for audio, offset, duration in parts:
+        progress("decode", path.stem, offset, duration)
+        segments, info = model.transcribe(
+            audio, language=language, vad_filter=True, word_timestamps=True,
+            vad_parameters={"min_silence_duration_ms": int(os.getenv("OPENVOXIS_SILENCE", "2000"))},
+            condition_on_previous_text=False)
+        last = -1
+        for segment in segments:
+            end = offset + getattr(segment, "end", 0)
+            if int(end) > last:
+                progress("voices" if voices else "decode", path.stem, end,
+                         duration or getattr(info, "duration", 0))
+                last = int(end)
+            yield SimpleNamespace(start=offset + segment.start, end=end, text=segment.text)
+
+
 def transcript(model, paths, voices=None, heard=None, detect=False, durations=None):
     if durations is None:
         durations = {}
@@ -108,16 +170,8 @@ def transcript(model, paths, voices=None, heard=None, detect=False, durations=No
                 continue
         voice_seconds = 0.0
         started = perf_counter()
-        progress("decode", path.stem)
-        segments, info = model.transcribe(str(path), language=language, vad_filter=True, word_timestamps=True,
-            vad_parameters={"min_silence_duration_ms": int(os.getenv("OPENVOXIS_SILENCE", "2000"))},
-                                       condition_on_previous_text=False)
-        last = -1
+        segments = decode_parts(model, path, language, voices, detect)
         for segment in aligned_turns(segments) if voices else segments:
-            second = int(getattr(segment, "end", 0))
-            if second > last:
-                progress("voices" if voices else "decode", path.stem, second, getattr(info, "duration", 0))
-                last = second
             if segment.text.strip():
                 if heard is not None:
                     heard.add(path.stem)

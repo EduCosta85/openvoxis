@@ -6,10 +6,41 @@ from pathlib import Path
 
 from faster_whisper.audio import decode_audio
 from unittest.mock import Mock, patch
-from transcribe import language_for
+from transcribe import language_for, audio_parts, decode_parts
 
 
 class DecodeAudio(unittest.TestCase):
+    def test_parts_cover_every_frame_and_cut_inside_silence(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            path = Path(tmp) / "long.wav"
+            pcm = b"\x00\x20" * (48000 * 3) + bytes(48000) + b"\x00\x10" * (48000 * 6)
+            with wave.open(str(path), "wb") as out:
+                out.setparams((1, 2, 48000, 0, "NONE", "NONE"))
+                out.writeframes(pcm)
+            restored = bytearray()
+            offsets = []
+            for buf, at, duration in audio_parts(path, seconds=4):
+                self.assertEqual(duration, 9.5)
+                self.assertAlmostEqual(at, len(restored) / 96000)
+                offsets.append(at)
+                with wave.open(buf, "rb") as part:
+                    self.assertLessEqual(part.getnframes(), 4 * 48000)
+                    restored.extend(part.readframes(part.getnframes()))
+            self.assertEqual(restored, pcm)
+            self.assertTrue(3 < offsets[1] < 3.5)
+            path.write_bytes(path.read_bytes()[:-48000])
+            with self.assertRaisesRegex(ValueError, "Truncated"):
+                list(audio_parts(path, seconds=4))
+
+    def test_absolute_voice_intervals_after_partition(self):
+        from types import SimpleNamespace
+        segment = SimpleNamespace(start=0.25, end=1.5, text="Test")
+        model = Mock()
+        model.transcribe.return_value = ([segment], None)
+        with patch("transcribe.audio_parts", return_value=[("a", 0, 480), ("b", 298.5, 480)]):
+            turns = list(decode_parts(model, Path("mic.wav"), "pt", True, True))
+        self.assertEqual([(t.start, t.end) for t in turns], [(0.25, 1.5), (298.75, 300)])
+
     def test_pcm_from_recorder(self):
         with tempfile.TemporaryDirectory() as tmp:
             path = Path(tmp) / "microfone.wav"

@@ -45,12 +45,15 @@ fn lines(v: &Value) -> Result<String, String> {
         .map(|l| l.join("\n"))
 }
 
-fn convert(input: &Path, out: &Path) -> Result<i64, String> {
+fn convert(input: &Path, out: &Path, job: &jobs::Job) -> Result<i64, String> {
     if !input.is_file() || input.is_symlink() {
         return Err("Expected regular media file".into());
     }
     let cmd = std::env::var_os("OPENVOXIS_FFMPEG").unwrap_or_else(|| "ffmpeg".into());
-    let output = Command::new(cmd)
+    if job.cancelled() {
+        return Err("Cancelled".into());
+    }
+    let child = Command::new(cmd)
         .args([
             "-nostdin",
             "-n",
@@ -72,8 +75,11 @@ fn convert(input: &Path, out: &Path) -> Result<i64, String> {
             "pcm_s16le",
         ])
         .arg(out)
-        .output()
+        .stdout(std::process::Stdio::piped())
+        .stderr(std::process::Stdio::piped())
+        .spawn()
         .map_err(|e| format!("FFmpeg: {e}"))?;
+    let output = job.conversion(child)?;
     if !output.status.success() {
         return Err(String::from_utf8_lossy(&output.stderr)
             .lines()
@@ -88,7 +94,13 @@ fn convert(input: &Path, out: &Path) -> Result<i64, String> {
     Ok(frames as i64 / 48)
 }
 
-fn prepare(source: &Path, dir: &Path, id: String, zone: &str) -> Result<Session, String> {
+fn prepare(
+    source: &Path,
+    dir: &Path,
+    id: String,
+    zone: &str,
+    job: &jobs::Job,
+) -> Result<Session, String> {
     let name = source
         .file_name()
         .and_then(|s| s.to_str())
@@ -107,7 +119,7 @@ fn prepare(source: &Path, dir: &Path, id: String, zone: &str) -> Result<Session,
         for name in ["mic", "system"] {
             let input = side(&format!("_{name}.m4a"));
             if input.try_exists().map_err(err)? {
-                duration = duration.max(convert(&input, &dir.join(format!("{name}.wav")))?)
+                duration = duration.max(convert(&input, &dir.join(format!("{name}.wav")), job)?)
             }
         }
         if text.is_empty() && duration == 0 {
@@ -118,7 +130,7 @@ fn prepare(source: &Path, dir: &Path, id: String, zone: &str) -> Result<Session,
         if source.extension().is_some_and(|s| s == "json") {
             return Err("Select *_transcript.json".into());
         }
-        duration = convert(source, &dir.join("system.wav"))?;
+        duration = convert(source, &dir.join("system.wav"), job)?;
         (String::new(), String::new())
     };
     let started = meta["started_at"]
@@ -166,7 +178,10 @@ pub async fn import_files(
     app: tauri::AppHandle,
     zone: String,
     screens: Option<bool>,
+    key: String,
+    updates: tauri::ipc::Channel<Value>,
 ) -> Result<Vec<String>, String> {
+    let job = jobs::Job::register(Some(&key))?;
     let files = rfd::AsyncFileDialog::new()
         .add_filter(
             "Media / Recorder",
@@ -181,17 +196,42 @@ pub async fn import_files(
     tauri::async_runtime::spawn_blocking(move || {
         let data = app.state::<App>();
         let mut failed = vec![];
-        for file in files {
+        let total = files.len();
+        if total > 0 {
+            if data.3.is_symlink() {
+                return Err("Linked storage directory".into());
+            }
+            fs::create_dir_all(&data.3).map_err(err)?;
+        }
+        for (index, file) in files.into_iter().enumerate() {
+            if job.cancelled() {
+                break;
+            }
+            if updates
+                .send(serde_json::json!({"index":index+1,"total":total,"file":file.file_name()}))
+                .is_err()
+            {
+                break;
+            }
             let id = Uuid::new_v4().to_string();
             let dir = data.3.join(&id);
-            fs::create_dir_all(&dir).map_err(err)?;
-            let result = prepare(file.path(), &dir, id, &zone).and_then(|row| {
+            if let Err(e) = fs::create_dir(&dir) {
+                failed.push(format!("{}: {e}", file.file_name()));
+                continue;
+            }
+            let result = prepare(file.path(), &dir, id, &zone, &job).and_then(|row| {
+                if job.cancelled() {
+                    return Err("Cancelled".into());
+                }
                 let events = if screens == Some(true) {
                     legacy_screens(file.path(), &dir)?
                 } else {
                     None
                 };
                 let mut db = data.0.lock().map_err(err)?;
+                if job.cancelled() {
+                    return Err("Cancelled".into());
+                }
                 db.import_with_screens(&row, events.as_deref())
                     .map_err(err)?;
                 Ok(())
@@ -199,6 +239,9 @@ pub async fn import_files(
             if let Err(e) = result {
                 // Only this attempt owns the newly allocated UUID directory.
                 let _ = fs::remove_dir_all(&dir);
+                if job.cancelled() {
+                    break;
+                }
                 failed.push(format!("{}: {e}", file.file_name()));
             }
         }
@@ -254,7 +297,14 @@ fn imports_legacy_without_touching_originals() {
         r#"{"title":"Demo","tags":["one"],"starred":true}"#,
     )
     .unwrap();
-    let row = prepare(&p, &dir, "id".into(), "UTC").unwrap();
+    let row = prepare(
+        &p,
+        &dir,
+        "id".into(),
+        "UTC",
+        &jobs::Job::register(None).unwrap(),
+    )
+    .unwrap();
     assert_eq!(row.transcript, "[01:02] A: Hello");
     assert!(row.starred);
     assert_eq!(fs::read_to_string(&p).unwrap(), body);

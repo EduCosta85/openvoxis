@@ -31,3 +31,9 @@ Run `python tests/voice_replay.py CLIPS_DIR WHISPER_DIR VOICE_MODELS_DIR` with P
 ## Optional microphone copy check
 
 The live worker prioritizes the system track when the copy check is enabled. It waits at most 0.8 seconds between checks for a matching system buffer before choosing normal decoding. The system interval must have yielded words. The check compares the entire aligned buffer after a single gain adjustment and falls back to decoding if the residual exceeds the peak or relative energy limits. Time-shifted, reverberant and overlapping audio will generally still be decoded. This deliberately favors preserving speech. Neither the native writers nor final transcription skip audio based on this decision.
+
+## Long recordings and batch imports
+
+Final transcription reads mono PCM16 at 48 kHz. Above five minutes, the decoder receives consecutive in-memory WAV parts of at most five minutes. The worker chooses a low-energy 400 ms interval in the last 20 seconds of each part and cuts at its midpoint. Each PCM frame belongs to exactly one part. Continuous speech can still straddle a cut. The language decision remains per track, and speaker extraction and progress use absolute track times. Decoder input is bounded but the result list and speaker metadata still grow with meeting length.
+
+Batch import displays the current filename and position. Cancel stops an active FFmpeg conversion and skips remaining files. Metadata and screenshot processing may finish its current step before stopping. Completed meetings stay in the library. Failed attempts clean up their own newly created directories. Original files are never converted in place.

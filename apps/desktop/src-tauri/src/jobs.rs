@@ -41,9 +41,16 @@ impl Job {
         }
         Ok(())
     }
+    pub fn cancelled(&self) -> bool {
+        self.cancelled.load(Ordering::Relaxed)
+    }
+    pub fn conversion(&self, mut child: Child) -> Result<Output, String> {
+        let stderr = drain(child.stderr.take().unwrap());
+        self.collect(child, stderr, "import")
+    }
     pub fn wait(&self, mut child: Child) -> Result<Output, String> {
         let stderr = drain(child.stderr.take().unwrap());
-        self.collect(child, stderr, true)
+        self.collect(child, stderr, "assistant")
     }
     pub fn speech(
         &self,
@@ -56,15 +63,15 @@ impl Job {
                 let _ = updates.send(value);
             })
         });
-        self.collect(child, stderr, false)
+        self.collect(child, stderr, "final")
     }
     fn collect(
         &self,
         mut child: Child,
         stderr: std::thread::JoinHandle<Result<Vec<u8>, String>>,
-        deadline: bool,
+        role: &'static str,
     ) -> Result<Output, String> {
-        let _role = ProcessRole::register(child.id(), if deadline { "assistant" } else { "final" });
+        let _role = ProcessRole::register(child.id(), role);
         // Drain both pipes while keeping ownership of the process for cancellation.
         let stdout = drain(child.stdout.take().unwrap());
 
@@ -72,7 +79,7 @@ impl Job {
             if self.cancelled.load(Ordering::Relaxed) {
                 break Err("Cancelled".to_string());
             }
-            if deadline {
+            if role == "assistant" {
                 if let Err(e) = self.check() {
                     break Err(e);
                 }
@@ -148,8 +155,10 @@ fn worker_output_and_termination() {
     assert!(result.status.success() && !result.stdout.is_empty());
     cancel_assistant(job.key.clone());
     assert_eq!(job.wait(spawn()).unwrap_err(), "Cancelled");
+    assert_eq!(job.conversion(spawn()).unwrap_err(), "Cancelled");
     let mut timed = Job::register(None).unwrap();
     timed.start -= Duration::from_secs(301);
+    assert!(timed.conversion(spawn()).unwrap().status.success());
     assert_eq!(timed.wait(spawn()).unwrap_err(), "Assistant timeout");
 }
 
