@@ -22,6 +22,18 @@ class Transcription(unittest.TestCase):
         with self.assertRaises(ValueError):
             transcript(model, [Path("mic.wav")])
 
+    def test_configured_speech_controls_reach_decoder(self):
+        from unittest.mock import patch
+        model = Mock()
+        model.transcribe.return_value = ([SimpleNamespace(start=0, text="ok")], None)
+        with patch.dict("os.environ", {"OPENVOXIS_NO_SPEECH": "45", "OPENVOXIS_MIN_SPEECH": "800",
+                                       "OPENVOXIS_PREVIOUS_TEXT": "1", "OPENVOXIS_SILENCE": "600"}):
+            transcript(model, [Path("system.wav")])
+        options = model.transcribe.call_args.kwargs
+        self.assertEqual(options["no_speech_threshold"], 0.45)
+        self.assertTrue(options["condition_on_previous_text"])
+        self.assertEqual(options["vad_parameters"], {"min_silence_duration_ms": 600, "min_speech_duration_ms": 800})
+
     def test_only_long_concurrent_echo_is_removed(self):
         from workers.transcription.transcribe import merge
         text = "please send the final proposal"

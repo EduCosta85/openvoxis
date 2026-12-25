@@ -121,3 +121,39 @@ int ov_capture_access(void) {
         default: return flags;
     }
 }
+
+// Check the Teams process directly, without requesting Apple Events access
+// to System Events or exposing the contents of other applications to Rust.
+static BOOL ov_meeting_title(NSString *title) {
+    if (![title isKindOfClass:NSString.class]) return NO;
+    for (NSString *marker in @[@"Meeting", @"Reunião", @"Call with", @"Chamada com"]) {
+        if ([title localizedCaseInsensitiveContainsString:marker]) return YES;
+    }
+    return NO;
+}
+
+int ov_teams_windows(void) {
+    @autoreleasepool {
+        int result = 0;
+        for (NSString *bundle in @[@"com.microsoft.teams2", @"com.microsoft.teams"]) {
+            for (NSRunningApplication *app in [NSRunningApplication runningApplicationsWithBundleIdentifier:bundle]) {
+                if (app.terminated) continue;
+                if (!AXIsProcessTrusted()) return -1;
+                AXUIElementRef process = AXUIElementCreateApplication(app.processIdentifier);
+                AXUIElementSetMessagingTimeout(process, 0.35);
+                NSArray *windows = ov_attribute(process, kAXWindowsAttribute);
+                CFRelease(process);
+                if (![windows isKindOfClass:NSArray.class]) {
+                    result = -2;
+                    continue;
+                }
+                for (id window in windows) {
+                    AXUIElementRef node = (__bridge AXUIElementRef)window;
+                    NSString *title = ov_attribute(node,kAXTitleAttribute);
+                    if (ov_meeting_title(title)) return 1;
+                }
+            }
+        }
+        return result;
+    }
+}

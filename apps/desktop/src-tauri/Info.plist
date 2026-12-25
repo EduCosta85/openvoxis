@@ -2,5 +2,4 @@
 <plist version="1.0"><dict>
 <key>NSMicrophoneUsageDescription</key><string>Record your microphone when you select it for a meeting.</string>
 <key>NSAudioCaptureUsageDescription</key><string>Record system audio when you select it for a meeting.</string>
-<key>NSAppleEventsUsageDescription</key><string>Check Teams window titles for opt-in meeting reminders.</string>
 </dict></plist>

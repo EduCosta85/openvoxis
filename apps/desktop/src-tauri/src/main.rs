@@ -778,7 +778,25 @@ fn speech_settings(cmd: &mut std::process::Command, options: &serde_json::Value)
         .as_u64()
         .filter(|n| (200..=3000).contains(n))
         .unwrap_or(2000);
-    cmd.env("OPENVOXIS_MINIMUM", minimum.to_string())
+    let no_speech = options["noSpeech"]
+        .as_u64()
+        .filter(|n| *n <= 100)
+        .unwrap_or(60);
+    let min_speech = options["minSpeech"]
+        .as_u64()
+        .filter(|n| (0..=3000).contains(n))
+        .unwrap_or(0);
+    cmd.env("OPENVOXIS_NO_SPEECH", no_speech.to_string())
+        .env("OPENVOXIS_MIN_SPEECH", min_speech.to_string())
+        .env(
+            "OPENVOXIS_PREVIOUS_TEXT",
+            if options["previousText"] == true {
+                "1"
+            } else {
+                "0"
+            },
+        )
+        .env("OPENVOXIS_MINIMUM", minimum.to_string())
         .env("OPENVOXIS_SILENCE", silence.to_string())
         .env(
             "OPENVOXIS_ECHO",

@@ -110,3 +110,7 @@ Para nomear uma voz identificada, use **Nomear locutor** ao lado da fala. Salvar
 Se começou com uma única fonte, use **Adicionar áudio do sistema** ou **Adicionar microfone padrão**. O início da segunda trilha recebe silêncio até o primeiro bloco capturado para preservar os horários. É possível silenciar e reativar cada trilha. O dispositivo pode continuar aberto enquanto a trilha está silenciada.
 
 A opção de poupar a transcrição de cópias fica desligada por padrão. Quando ligada, compara o áudio do microfone com um intervalo do sistema já transcrito. Só evita o processamento ao vivo se os sinais coincidirem após ajuste de volume. Na dúvida, processa os dois. A gravação original e a transcrição final continuam usando ambas as trilhas. Essa opção é independente da redução de eco do macOS e da remoção de frases duplicadas.
+
+## Migrar ajustes do Recorder
+
+Em Diagnóstico local, abra Importar ajustes do Recorder e selecione o arquivo config.json. Confira os valores antes de aplicar. O OpenVoxis ignora credenciais, caminhos, servidores, modelos, dispositivos específicos, captura de tela e regras de exclusão. Os limiares de fala e de identificação podem precisar de ajustes porque os modelos são diferentes. Para usar a redução de eco do macOS, escolha o microfone padrão.

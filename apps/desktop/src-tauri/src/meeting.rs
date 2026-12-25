@@ -40,33 +40,24 @@ pub async fn teams() -> Result<bool, String> {
 fn detect() -> Result<bool, String> {
     extern "C" {
         fn ov_teams_input() -> i32;
+        fn ov_teams_windows() -> i32;
     }
     // The native probe only returns a boolean. No audio samples leave Core Audio.
     if unsafe { ov_teams_input() } == 1 {
         return Ok(true);
     }
-    let script = r#"tell application "System Events"
- if not (exists application process "Microsoft Teams") then return false
- tell application process "Microsoft Teams"
-  repeat with w in windows
-   set t to name of w as text
-   if t contains "Meeting" or t contains "Reunião" or t contains "Call with" or t contains "Chamada com" then return true
-  end repeat
- end tell
- return false
-end tell"#;
-    let out = std::process::Command::new("/usr/bin/osascript")
-        .args(["-e", script])
-        .output()
-        .map_err(|e| e.to_string())?;
-    if !out.status.success() {
-        return Err("Teams detection needs Accessibility and Automation access".into());
+    match unsafe { ov_teams_windows() } {
+        1 => Ok(true),
+        0 => Ok(false),
+        -1 => Err("Allow Accessibility for OpenVoxis to check Teams windows".into()),
+        _ => Err("Teams windows unavailable. Retrying automatically.".into()),
     }
-    Ok(String::from_utf8_lossy(&out.stdout).trim() == "true")
 }
 #[cfg(target_os = "windows")]
 fn detect() -> Result<bool, String> {
-    let script = r#"Add-Type -AssemblyName UIAutomationClient
+    use std::os::windows::process::CommandExt;
+    let script = r#"$ErrorActionPreference='Stop'
+ Add-Type -AssemblyName UIAutomationClient
  $desktop = [Windows.Automation.AutomationElement]::RootElement
  $condition = [Windows.Automation.Condition]::TrueCondition
  $ids = @(Get-Process -Name ms-teams,Teams -ErrorAction SilentlyContinue | Select-Object -ExpandProperty Id)
@@ -82,6 +73,7 @@ fn detect() -> Result<bool, String> {
  if ($ids -contains $w.Current.ProcessId -and $w.Current.Name -match 'Meeting|Reuni.o|Call with|Chamada com') { 'yes'; break }
  }"#;
     let out = std::process::Command::new("powershell.exe")
+        .creation_flags(0x08000000)
         .args(["-NoProfile", "-NonInteractive", "-Command", script])
         .output()
         .map_err(|e| e.to_string())?;

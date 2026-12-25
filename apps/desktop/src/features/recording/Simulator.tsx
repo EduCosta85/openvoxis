@@ -1,3 +1,5 @@
+import {LegacySettings} from "./LegacySettings";
+import {turnLimit} from "./legacy";
 import {useSpeechProgress} from "./SpeechProgress";
 import {groupTurns} from "./timeline";
 import {NoteTools} from "./NoteTools";
@@ -31,11 +33,14 @@ export function Simulator() {
   const [plan,setPlan]=useState({agenda:"",glossary:"",minutes:0,automatic:false});
   const [manual,setManual]=useState(()=>localStorage.getItem("manual-transcription")==="true");
   const [live,setLive]=useState(true);
-  const [language,setLanguage]=useState("");
+  const [settingsVersion,setSettingsVersion]=useState(0);
+  const savedLanguage=()=>["pt","en"].includes(localStorage.getItem("speech-language")||"")?localStorage.getItem("speech-language")!:"";
+  const [language,setLanguage]=useState(savedLanguage);
   const [liveTurns,setLiveTurns]=useState<[string,string][]>([]);
   const [warning,setWarning]=useState("");
-  const [acoustic,setAcoustic]=useState(false);
-  const [mic,setMic] = useState(false);
+  const defaultAcoustic=()=>/Mac/.test(navigator.platform)&&localStorage.getItem("default-acoustic")==="true"&&!localStorage.getItem("microphone");
+  const [acoustic,setAcoustic]=useState(defaultAcoustic);
+  const [mic,setMic] = useState(()=>localStorage.getItem("default-mic")==="true");
   const [input,setInput]=useState(localStorage.getItem("microphone")||"");
   const [devices,setDevices]=useState<[string,string][]>([]);
   function refreshInputs(){void invoke<[string,string][]>("inputs").then(setDevices).catch(e=>setWarning(String(e)))}
@@ -46,7 +51,7 @@ export function Simulator() {
     return ()=>window.removeEventListener("focus",refreshInputs);
   },[mic]);
 
-  const [system,setSystem] = useState(false);
+  const [system,setSystem] = useState(()=>localStorage.getItem("default-system")==="true");
   type Meter=[number,boolean,string|null,boolean];
   const [levels,setLevels] = useState<Meter[]>([]);
   const [metrics,setMetrics]=useState(false);
@@ -267,7 +272,18 @@ export function Simulator() {
     </aside>}
     <details onToggle={e=>{setMetrics(e.currentTarget.open);if(e.currentTarget.open)check()}}>
       <summary>{pt?"Diagnóstico local":"Local diagnostics"}</summary>
-      <SpeechSettings pt={pt} disabled={!!active||!!job}/>
+      <LegacySettings pt={pt} zones={zones} disabled={!!active||!!job||busy||!!review} apply={()=>{
+        setSettingsVersion(n=>n+1);setZone(localStorage.getItem("zone")||"");
+        setLanguage(savedLanguage());setAcoustic(defaultAcoustic());
+        if(localStorage.getItem("default-mic")!==null)setMic(localStorage.getItem("default-mic")==="true");
+        if(localStorage.getItem("default-system")!==null)setSystem(localStorage.getItem("default-system")==="true");
+        window.dispatchEvent(new Event("speech-preferences"));
+      }}/>
+      <SpeechSettings key={settingsVersion} pt={pt} disabled={!!active||!!job}/>
+      <button disabled={busy||!!active||!!job} onClick={()=>{
+        localStorage.setItem("default-mic",String(mic));localStorage.setItem("default-system",String(system));
+        localStorage.setItem("default-acoustic",String(acoustic));
+      }}>{pt?"Usar fontes atuais como padrão":"Use current sources as defaults"}</button>
       <ModelSettings disabled={!!active||!!job} model={checks?.model} liveModel={checks?.liveModel||checks?.liveError} refresh={check} pt={pt}/>
       {metrics&&checks?.platform==="macos"&&<CaptureAccess pt={pt}/>}
       {metrics&&checks?.platform==="windows"&&<p>{pt?"Confira o acesso ao microfone para aplicativos da área de trabalho nas configurações de privacidade do Windows.":"Check desktop app microphone access in Windows privacy settings."}</p>}
@@ -296,7 +312,7 @@ export function Simulator() {
         </details>}
         {real&&<label><input type="checkbox" disabled={recovery} checked={manual||recovery} onChange={e=>{setManual(e.target.checked);localStorage.setItem("manual-transcription",String(e.target.checked))}}/>{pt?"Gravar sem transcrição automática":"Record without automatic transcription"}</label>}
         {real&&!manual&&!recovery&&<><label><input type="checkbox" checked={live} onChange={e=>setLive(e.target.checked)}/>{pt?"Texto ao vivo":"Live text"}</label>
-        <select aria-label={pt?"Idioma da fala":"Speech language"} value={language} onChange={e=>setLanguage(e.target.value)}>
+        <select aria-label={pt?"Idioma da fala":"Speech language"} value={language} onChange={e=>{setLanguage(e.target.value);localStorage.setItem("speech-language",e.target.value)}}>
           <option value="">{pt?"Automático":"Auto"}</option><option value="pt">Português</option><option value="en">English</option>
         </select></>}
       </fieldset>
@@ -448,7 +464,12 @@ function Tracks({raw,profiles,refresh,row,pt,update,locked,remove,reviewing}:{ra
     }catch(e){setMessage(String(e))}
     finally{setPending(false)}
   }
-  const [limit,setLimit]=useState(()=>[1,3,6,10].includes(Number(localStorage.getItem("turn-limit")))?Number(localStorage.getItem("turn-limit")):6);
+  const [limit,setLimit]=useState(turnLimit);
+  useEffect(()=>{
+    const reload=()=>setLimit(turnLimit());
+    window.addEventListener("speech-preferences",reload);
+    return ()=>window.removeEventListener("speech-preferences",reload);
+  },[]);
   const blocks=useMemo(()=>groupTurns(moments,limit),[moments,limit]);
   const current=currentSpeech(moments,at);
   const [find,setFind]=useState("");
@@ -554,7 +575,7 @@ function Tracks({raw,profiles,refresh,row,pt,update,locked,remove,reviewing}:{ra
       <h3>{pt?"Linha do tempo":"Timeline"}</h3>
       <input type="search" placeholder={pt?"Buscar nas falas, notas e telas":"Find speech, notes and screens"} value={find} onChange={e=>setFind(e.target.value)}/>
       <label>{pt?"Falas por bloco":"Utterances per block"} <select value={limit} onChange={e=>{setLimit(Number(e.target.value));localStorage.setItem("turn-limit",e.target.value)}}>
-        {[1,3,6,10].map(n=><option key={n}>{n}</option>)}
+        {[...new Set([1,3,6,10,15,limit])].sort((a,b)=>a-b).map(n=><option key={n}>{n}</option>)}
       </select></label>
       {blocks.map(({first,parts,speaker})=>{
         const lines=parts.map(m=>m.kind==="screen"?m.frame.text+" "+(m.frame.description||""):m.kind==="speech"?showNames(m.line,profiles):m.line);

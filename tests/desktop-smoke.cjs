@@ -106,6 +106,19 @@ async function run(){
  }
  if(!queued){
    await click(find("summary","Local diagnostics"));
+   await click(find("summary","Import Recorder settings"));
+   const file=doc.querySelector('input[aria-label="Recorder config.json"]');
+   const settings=JSON.stringify({no_speech_threshold:0.43,whisper_language:"pt",llm_api_key:"synthetic-private",keep_audio:false});
+   Object.defineProperty(file,"files",{value:[{size:settings.length,text:async()=>settings}]});
+   file.dispatchEvent(new w.Event("change",{bubbles:true}));await wait();
+   assert.equal(w.localStorage.getItem("no-speech"),null);
+   assert.ok(!doc.body.textContent.includes("synthetic-private"));
+   await click(find("button","Apply settings"));
+   assert.equal(w.localStorage.getItem("no-speech"),"43");
+   assert.equal(w.localStorage.getItem("speech-language"),"pt");
+   assert.equal(w.localStorage.getItem("keep_audio"),null);
+   assert.ok(!JSON.stringify(w.localStorage).includes("synthetic-private"));
+
    assert.match(doc.body.textContent,/Accessibility for Teams sharing detection · No access/);
    const language=doc.querySelector('option[value="pt-BR"]').parentElement;
    language.value="pt-BR";language.dispatchEvent(new w.Event("change",{bubbles:true}));await wait();

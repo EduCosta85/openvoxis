@@ -17,9 +17,16 @@ export function sessions(action: "list" | "start" | "stop", id?: string, mic = f
 }
 
 export function speechOptions(){
+  const bounded=(key:string,min:number,max:number,fallback:number)=>{
+    const n=Number(localStorage.getItem(key)??fallback);
+    return Number.isInteger(n)&&n>=min&&n<=max?n:fallback;
+  };
   const percent=Number(localStorage.getItem("voice-minimum")||55);
   const gap=Number(localStorage.getItem("vad-ms")||2000);
   return {
+    minSpeech:bounded("min-speech-ms",0,3000,0),
+    noSpeech:bounded("no-speech",0,100,60),
+    previousText:localStorage.getItem("previous-text")==="true",
     micCopy:localStorage.getItem("mic-copy")==="true",
     screenCase:localStorage.getItem("screen-case")==="true",
     liveVoices:localStorage.getItem("live-voices")==="true",

@@ -95,3 +95,24 @@ test("live revisions follow one source identity without overwriting edits",()=>{
  assert.deepEqual(reconcile(old,[b],b.quote,false,turns).map(x=>x.quote),[b.quote]);
  assert.deepEqual(reconcile([{...old[0],edited:true}],[b],b.quote,false,turns).map(x=>x.quote),[a.quote]);
 });
+
+import {legacyPreferences} from "../apps/desktop/src/features/recording/legacy.ts";
+test("import only compatible local settings and ignore private or destructive fields",()=>{
+ const preview=legacyPreferences(JSON.stringify({
+   group_speaker_max_turns:15,time_zone:"America/Sao_Paulo",whisper_language:"auto",
+   min_speech_duration:0.8,diarization_threshold:0.45,condition_on_previous_text:false,
+   record_mic:true,record_system:false,echo_cancellation:true,skip_mic_copy:true,
+   llm_api_key:"secret",llm_endpoint:"private",recordings_path:"private",keep_audio:false,
+   read_shared_screen:true
+ }),["America/Sao_Paulo"],true);
+ assert.deepEqual(preview.entries,{"turn-limit":"15",zone:"America/Sao_Paulo","speech-language":"",
+   "min-speech-ms":"800","voice-minimum":"45","previous-text":"false",
+   "default-mic":"true","default-system":"false","default-acoustic":"true","mic-copy":"true"});
+ assert.equal(preview.rejected,5);
+});
+test("invalid preferences never coerce strings to enabled flags",()=>{
+ for(const value of ["null","[]","{"])assert.throws(()=>legacyPreferences(value,[],false));
+ const data={record_mic:"false",whisper_language:"xx",min_speech_duration:-1,
+  time_zone:"bad",no_speech_threshold:2,group_speaker_max_turns:1.5,echo_cancellation:true};
+ assert.deepEqual(legacyPreferences(JSON.stringify(data),[],false).entries,{});
+});

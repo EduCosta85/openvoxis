@@ -129,9 +129,10 @@ impl Capture {
                 return Err("Audio writer stopped".into());
             }
             if let Ok(e) = t.errors.try_recv() {
+                let delay = if e == "Audio route changed" { 0 } else { 2 };
                 t.problem = Some(e);
                 t.stream = None;
-                t.retry = Instant::now() + std::time::Duration::from_secs(2);
+                t.retry = Instant::now() + std::time::Duration::from_secs(delay);
             }
             if t.stream.is_none() && Instant::now() >= t.retry {
                 match connect(
@@ -280,6 +281,121 @@ fn track(
         errors,
     })
 }
+fn selected_device(output: bool, input: Option<&str>) -> Result<cpal::Device> {
+    let host = cpal::default_host();
+    let device = if output {
+        host.default_output_device()
+    } else if let Some(id) = input.filter(|v| !v.is_empty()) {
+        Some(
+            host.input_devices()
+                .map_err(err)?
+                .find(|d| d.id().is_ok_and(|i| i.to_string() == id))
+                .ok_or("Selected microphone disconnected")?,
+        )
+    } else {
+        host.default_input_device()
+    }
+    .ok_or("No default device")?;
+    Ok(device)
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+struct Route {
+    id: String,
+    rate: u32,
+    channels: u16,
+    format: SampleFormat,
+}
+impl Route {
+    fn read(device: &cpal::Device, config: &cpal::SupportedStreamConfig) -> Result<Self> {
+        Ok(Self {
+            id: device.id().map_err(err)?.to_string(),
+            rate: config.sample_rate(),
+            channels: config.channels(),
+            format: config.sample_format(),
+        })
+    }
+
+    fn changed(&self, previous: &mut Option<Self>, now: Option<Self>) -> bool {
+        // Ignore failed queries and single transient configurations during renegotiation.
+        let next = now.filter(|route| route != self);
+        let stable = next.is_some() && *previous == next;
+        *previous = next;
+        stable
+    }
+}
+
+// Disconnecting the sender on stream drop wakes the monitoring thread. It
+// never owns audio buffers or holds the capture mutex while querying the OS.
+fn monitor_route(
+    output: bool,
+    input: Option<&str>,
+    initial: Route,
+    report: std::sync::mpsc::SyncSender<String>,
+) -> std::sync::mpsc::Sender<()> {
+    let (stop, signal) = std::sync::mpsc::channel();
+    let input = input.map(str::to_owned);
+    let _ = thread::Builder::new()
+        .name("audio-route".into())
+        .spawn(move || {
+            let mut pending = None;
+            while matches!(
+                signal.recv_timeout(std::time::Duration::from_secs(2)),
+                Err(std::sync::mpsc::RecvTimeoutError::Timeout)
+            ) {
+                let current = selected_device(output, input.as_deref())
+                    .ok()
+                    .and_then(|device| {
+                        let config = if output {
+                            device.default_output_config()
+                        } else {
+                            device.default_input_config()
+                        }
+                        .ok()?;
+                        Route::read(&device, &config).ok()
+                    });
+                if initial.changed(&mut pending, current) {
+                    let _ = report.try_send("Audio route changed".into());
+                    break;
+                }
+            }
+        });
+    stop
+}
+
+#[test]
+fn route_changes_require_two_matching_observations() {
+    let original = Route {
+        id: "headset".into(),
+        rate: 48000,
+        channels: 2,
+        format: SampleFormat::F32,
+    };
+    let bluetooth = Route {
+        rate: 16000,
+        channels: 1,
+        ..original.clone()
+    };
+    let other = Route {
+        id: "speakers".into(),
+        ..original.clone()
+    };
+    let mut last = None;
+    for next in [
+        Some(bluetooth.clone()),
+        None,
+        Some(bluetooth.clone()),
+        Some(original.clone()),
+        Some(other.clone()),
+        Some(bluetooth.clone()),
+    ] {
+        assert!(!original.changed(&mut last, next));
+    }
+    assert!(original.changed(&mut last, Some(bluetooth)));
+    assert!(!original.changed(&mut last, Some(other.clone())));
+    assert!(original.changed(&mut last, Some(other)));
+}
+
 fn connect(
     output: bool,
     start: Instant,
@@ -297,20 +413,7 @@ fn connect(
         #[cfg(not(target_os = "macos"))]
         return Err("Voice processing unavailable".into());
     }
-    let host = cpal::default_host();
-    let device = if output {
-        host.default_output_device()
-    } else if let Some(id) = input.filter(|v| !v.is_empty()) {
-        Some(
-            host.input_devices()
-                .map_err(err)?
-                .find(|d| d.id().is_ok_and(|i| i.to_string() == id))
-                .ok_or("Selected microphone disconnected")?,
-        )
-    } else {
-        host.default_input_device()
-    }
-    .ok_or("No default device")?;
+    let device = selected_device(output, input)?;
     // On macOS CPAL only creates a process tap for output-only devices.
     #[cfg(target_os = "macos")]
     if output && device.supports_input() {
@@ -333,6 +436,8 @@ fn connect(
     }
 
     let (report, errors) = sync_channel(1);
+    let route = Route::read(&device, &config).ok();
+    let notify = report.clone();
     let overflow = glitch.clone();
 
     let meter = peak.clone();
@@ -387,7 +492,8 @@ fn connect(
         )
         .map_err(err)?;
     stream.play().map_err(err)?;
-    Ok((Box::new(stream), errors))
+    let watcher = route.map(|initial| monitor_route(output, input, initial, notify));
+    Ok((Box::new((stream, watcher)), errors))
 }
 
 fn report_error(e: cpal::Error, glitch: &AtomicBool, report: &std::sync::mpsc::SyncSender<String>) {

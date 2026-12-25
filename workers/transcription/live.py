@@ -173,9 +173,12 @@ def follow(model, paths, language, done, voices=None):
                     report(path, end, 0)
                     continue
             started=perf_counter()
-            segments, _ = model.transcribe(audio, language=language, vad_filter=True,
-            vad_parameters={"min_silence_duration_ms": int(os.getenv("OPENVOXIS_SILENCE", "2000"))},
-                                           condition_on_previous_text=False)
+            segments, _ = model.transcribe(
+                audio, language=language, vad_filter=True,
+                vad_parameters={"min_silence_duration_ms": int(os.getenv("OPENVOXIS_SILENCE", "2000")),
+                            "min_speech_duration_ms": int(os.getenv("OPENVOXIS_MIN_SPEECH", "0"))},
+                no_speech_threshold=int(os.getenv("OPENVOXIS_NO_SPEECH", "60")) / 100,
+                condition_on_previous_text=os.getenv("OPENVOXIS_PREVIOUS_TEXT") == "1")
             keep = [item for item in turns[path] if item[0] < start / 48000]
             accepted = [s for s in segments if s.text.strip()]
             if guard and path.stem == "system":
