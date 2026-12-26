@@ -30,7 +30,15 @@ export function Simulator() {
   );
   const t = messages[lang];
   const pt = lang === "pt-BR";
-  const [plan,setPlan]=useState({agenda:"",glossary:"",minutes:0,automatic:false});
+  const [automaticDefault,setAutomaticDefault]=useState(localStorage.getItem("assistant-default")!=="false");
+  const [plan,setPlan]=useState({agenda:"",glossary:"",minutes:0,automatic:automaticDefault});
+  const [assistantModel,setAssistantModel]=useState(localStorage.getItem("ollama")||"");
+  useEffect(()=>{
+    const sync=()=>setAssistantModel(localStorage.getItem("ollama")||"");
+    window.addEventListener("assistant-model",sync);
+    return ()=>window.removeEventListener("assistant-model",sync);
+  },[]);
+  const [backlogged,setBacklogged]=useState(false);
   const [manual,setManual]=useState(()=>localStorage.getItem("manual-transcription")==="true");
   const [live,setLive]=useState(true);
   const [settingsVersion,setSettingsVersion]=useState(0);
@@ -201,8 +209,8 @@ export function Simulator() {
   async function run(action: "start" | "stop" | "list") {
     setBusy(true);
     try {
-      const data=await sessions(action, active?.id, mic, system, live, language, devices.some(([id])=>id===input)?input:"",acoustic,manual,action==="start"&&real?{...plan,model:plan.automatic&&live&&!manual&&!recovery?(localStorage.getItem("ollama")||""):""}:undefined);
-      if(action==="start"&&real)setPlan({agenda:"",glossary:"",minutes:0,automatic:false});
+      const data=await sessions(action, active?.id, mic, system, live, language, devices.some(([id])=>id===input)?input:"",acoustic,manual,action==="start"&&real?{...plan,model:plan.automatic&&live&&!manual&&!recovery?assistantModel.trim():""}:undefined);
+      if(action==="start"&&real)setPlan({agenda:"",glossary:"",minutes:0,automatic:automaticDefault});
       capturing.current=data.some(r=>r.status==="running");
       setRows(data);
       if(!data.some(r=>r.status==="running"))void processQueue();
@@ -219,13 +227,13 @@ export function Simulator() {
   useEffect(() => { document.documentElement.lang = lang; }, [lang]);
   useEffect(() => {
     if (!active) return;
-    setWarning("");setLiveTurns([]);setLiveNotes(active.notes);setLiveNote("");
+    setWarning("");setBacklogged(false);setLiveTurns([]);setLiveNotes(active.notes);setLiveNote("");
     const notePoll=setInterval(()=>invoke<string>("active_notes",{id:active.id}).then(value=>{
       if(!canceled)setLiveNotes(value);
     }).catch(()=>{}),3000);
-    const livePoll=setInterval(()=>invoke<[[string,string][],string]>("live_text").then(([result,warning])=>{
+    const livePoll=setInterval(()=>invoke<[[string,string][],string,boolean]>("live_text").then(([result,warning,delayed])=>{
       if(canceled)return;
-      setLiveTurns(result);
+      setLiveTurns(result);setBacklogged(!!delayed);
       if(warning)setWarning(pt?"Vozes ao vivo indisponíveis. Exibindo os canais de áudio.":"Live speaker identification unavailable. Showing audio channels.");
     }).catch(e=>setWarning(String(e))),1500);
     const start = performance.now();
@@ -272,6 +280,11 @@ export function Simulator() {
     </aside>}
     <details onToggle={e=>{setMetrics(e.currentTarget.open);if(e.currentTarget.open)check()}}>
       <summary>{pt?"Diagnóstico local":"Local diagnostics"}</summary>
+      <label><input type="checkbox" checked={automaticDefault} onChange={e=>{
+        const enabled=e.target.checked;
+        localStorage.setItem("assistant-default",String(enabled));setAutomaticDefault(enabled);
+        setPlan(prev=>({...prev,automatic:enabled}));
+      }}/>{pt?"Ativar coleta local por padrão quando houver um modelo escolhido":"Enable local collection by default when a model is selected"}</label>
       <LegacySettings pt={pt} zones={zones} disabled={!!active||!!job||busy||!!review} apply={()=>{
         setSettingsVersion(n=>n+1);setZone(localStorage.getItem("zone")||"");
         setLanguage(savedLanguage());setAcoustic(defaultAcoustic());
@@ -308,8 +321,11 @@ export function Simulator() {
           <label>{pt?"Glossário":"Glossary"}<input maxLength={2000} value={plan.glossary} onChange={e=>setPlan({...plan,glossary:e.target.value})}/></label>
           <label>{pt?"Duração prevista em minutos":"Planned minutes"}<input type="number" min={1} max={1440} value={plan.minutes||""} onChange={e=>setPlan({...plan,minutes:Math.max(0,Math.min(1440,Math.floor(Number(e.target.value))))})}/></label>
           {!manual&&!recovery&&live&&<label><input type="checkbox" checked={plan.automatic} onChange={e=>setPlan({...plan,automatic:e.target.checked})}/>{pt?"Coletar com Ollama e revisar em segundo plano":"Collect with Ollama and review in background"}</label>}
-          {!manual&&!recovery&&live&&plan.automatic&&<label>{pt?"Modelo local":"Local model"}<input defaultValue={localStorage.getItem("ollama")||""} onChange={e=>localStorage.setItem("ollama",e.target.value.trim())}/></label>}
+          {!manual&&!recovery&&live&&plan.automatic&&<label>{pt?"Modelo local":"Local model"}<input value={assistantModel} onChange={e=>{setAssistantModel(e.target.value);localStorage.setItem("ollama",e.target.value.trim())}}/></label>}
         </details>}
+        {real&&live&&!manual&&!recovery&&plan.automatic&&<small>{assistantModel.trim()&&!assistantModel.toLowerCase().includes("cloud")?
+          (pt?"Coleta local e revisão final · ":"Local collection and final review · ")+assistantModel:
+          (pt?"Coleta inativa. Escolha um modelo local ao preparar a reunião.":"Collection inactive. Choose a local model in meeting preparation.")}</small>}
         {real&&<label><input type="checkbox" disabled={recovery} checked={manual||recovery} onChange={e=>{setManual(e.target.checked);localStorage.setItem("manual-transcription",String(e.target.checked))}}/>{pt?"Gravar sem transcrição automática":"Record without automatic transcription"}</label>}
         {real&&!manual&&!recovery&&<><label><input type="checkbox" checked={live} onChange={e=>setLive(e.target.checked)}/>{pt?"Texto ao vivo":"Live text"}</label>
         <select aria-label={pt?"Idioma da fala":"Speech language"} value={language} onChange={e=>{setLanguage(e.target.value);localStorage.setItem("speech-language",e.target.value)}}>
@@ -356,7 +372,7 @@ export function Simulator() {
       {warning&&<aside>{warning}</aside>}
       {!!displayTurns.length&&<div className="live">{displayTurns.map(turn=><div key={turn.id}>{turn.line}</div>)}</div>}
       <Screens live id={active.id} pt={pt} at={(active.duration_ms+tick)/1000}/>
-      <Assistant elapsed={(active.duration_ms+tick)/1000} key={active.id} id={active.id} pt={pt} transcript={displayTurns.map(turn=>turn.line).join("\n")} turns={displayTurns} notes={liveNotes}/>
+      <Assistant backlogged={backlogged} elapsed={(active.duration_ms+tick)/1000} key={active.id} id={active.id} pt={pt} transcript={displayTurns.map(turn=>turn.line).join("\n")} turns={displayTurns} notes={liveNotes}/>
     </div>}
     <Voices profiles={profiles} pt={pt} refresh={(p,merged)=>{
       setProfiles(p);

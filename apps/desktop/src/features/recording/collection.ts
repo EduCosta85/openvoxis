@@ -1,6 +1,6 @@
 export type Batch={text:string;previous:string;since:number;changed:number;due:boolean};
 
-export function collect(state:Batch|undefined,text:string,now:number):Batch{
+export function collect(state:Batch|undefined,text:string,now:number,backlogged=false):Batch{
   const next={
     text,previous:state?.previous??"",
     since:state?.since??now,
@@ -14,6 +14,14 @@ export function collect(state:Batch|undefined,text:string,now:number):Batch{
   const before=speaker(lines.at(-2)||"");
   const elapsed=now-next.since;
   const pause=now-next.changed>=10000;
+  if(backlogged&&elapsed<180000)return next;
   next.due=elapsed>=90000||elapsed>=30000&&(pause||!!last&&!!before&&last!==before);
   return next;
+}
+
+export type LiveTurn={id:string;line:string};
+export function pendingSpeech(previous:Map<string,string>,turns:LiveTurn[]){
+  const current=new Map(turns.map(t=>[t.id,t.line]));
+  const text=turns.filter(t=>previous.get(t.id)!==t.line).map(t=>t.line).join("\n");
+  return {current,text};
 }

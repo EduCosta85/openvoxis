@@ -180,7 +180,7 @@ impl Drop for Live {
     }
 }
 #[tauri::command]
-pub fn live_text(app: State<App>) -> Result<(Vec<(String, String)>, String), String> {
+pub fn live_text(app: State<App>) -> Result<(Vec<(String, String)>, String, bool), String> {
     let mut live = app.4.lock().map_err(|_| "Live worker unavailable")?;
     if let Some(e) = &live.problem {
         return Err(e.clone());
@@ -200,5 +200,14 @@ pub fn live_text(app: State<App>) -> Result<(Vec<(String, String)>, String), Str
         .lock()
         .map_err(|_| "Live status unavailable")?
         .clone();
-    Ok((result, warning))
+    let delayed = live
+        .timings
+        .lock()
+        .map(|tracks| {
+            tracks
+                .values()
+                .any(|(lag, _, _)| lag.is_some_and(|seconds| seconds >= 3.5))
+        })
+        .unwrap_or(false);
+    Ok((result, warning, delayed))
 }

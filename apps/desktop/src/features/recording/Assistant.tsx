@@ -1,6 +1,6 @@
 import {agendaCards,remainingMinutes} from "./agenda";
 import {timestamp} from "./timeline";
-import {collect,type Batch} from "./collection";
+import {collect,pendingSpeech,type Batch} from "./collection";
 import {invoke} from "@tauri-apps/api/core";
 import {useEffect,useState,useRef} from "react";
 
@@ -10,7 +10,7 @@ type Result={consulted?:string[];failed?:string[];counts?:Record<string,number>;
 type Saved={minutes?:number;covered?:string[];background?:boolean;proposal?:Result;reviewModel?:string;items:Item[];chat:Reply[];agenda:string;glossary:string};
 const initial:Saved={items:[],chat:[],agenda:"",glossary:""};
 
-export function Assistant({id,pt,transcript,notes,suggest,finish,jump,elapsed,turns}:{turns?:{id:string;line:string}[];elapsed?:number;jump?:(at:number)=>void;finish?:(problem?:string)=>void;id:string;pt:boolean;transcript:string;notes:string;suggest?:(title:string,tags:string)=>void}){
+export function Assistant({id,pt,transcript,notes,suggest,finish,jump,elapsed,turns,backlogged}:{backlogged?:boolean;turns?:{id:string;line:string}[];elapsed?:number;jump?:(at:number)=>void;finish?:(problem?:string)=>void;id:string;pt:boolean;transcript:string;notes:string;suggest?:(title:string,tags:string)=>void}){
  const [data,setData]=useState(initial);
  const [loaded,setLoaded]=useState(false);
  const [model,setModel]=useState(localStorage.getItem("ollama")||"");
@@ -34,6 +34,9 @@ export function Assistant({id,pt,transcript,notes,suggest,finish,jump,elapsed,tu
  const [context,setContext]=useState(false);
  const [docs,setDocs]=useState<[string,string][]>([]);
  const [auto,setAuto]=useState(false);
+ const processed=useRef(new Map<string,string>());
+ const latest=useRef({transcript,turns});
+ latest.current={transcript,turns};
  const attempted=useRef(false);
  const batch=useRef<Batch|undefined>(undefined);
  const [question,setQuestion]=useState("");
@@ -43,7 +46,7 @@ export function Assistant({id,pt,transcript,notes,suggest,finish,jump,elapsed,tu
  const label=(a:string,b:string)=>pt?a:b;
  useEffect(()=>{
    const session=++active.current;
-   attempted.current=false;batch.current=undefined;
+   attempted.current=false;batch.current=undefined;processed.current=new Map();
    setLoaded(false);setData(initial);setDocs([]);setContext(false);setHits([]);setSource("git");setTopic("");setMcp(false);setCategories([]);setGit(false);setHistory(false);
    setStatus("");setQuestion("");setProposal(undefined);setAuto(false);setBusy(false);
    invoke<string>("extra",{id,key:"assistant"}).then(s=>{
@@ -60,10 +63,10 @@ export function Assistant({id,pt,transcript,notes,suggest,finish,jump,elapsed,tu
    }).catch(e=>{if(active.current===session){setError(String(e));finish?.(String(e))}});
    return ()=>{active.current++;cancel()};
  },[id]);
- async function save(next:Saved){
+ async function save(next:Saved,strict=false){
    setData(next);
    try{await invoke("extra",{id,key:"assistant",value:JSON.stringify(next)})}
-   catch(e){if(finish)throw e;setError(String(e))}
+   catch(e){if(finish||strict)throw e;setError(String(e))}
  }
  async function lookup(){
    if(job.current||!topic.trim())return;
@@ -82,7 +85,7 @@ export function Assistant({id,pt,transcript,notes,suggest,finish,jump,elapsed,tu
    }catch(e){if(job.current===key)setError(String(e))}
    finally{if(job.current===key)job.current="";if(session===active.current&&!job.current)setBusy(false)}
  }
- async function ask(q:string){
+ async function ask(q:string,delta?:ReturnType<typeof pendingSpeech>){
    if(job.current)return;
    const session=active.current;
    const key=crypto.randomUUID();
@@ -90,11 +93,12 @@ export function Assistant({id,pt,transcript,notes,suggest,finish,jump,elapsed,tu
    setBusy(true);setError("");setStatus("");
    try{
      localStorage.setItem("ollama",model);
+     window.dispatchEvent(new Event("assistant-model"));
      const screens=JSON.parse(await invoke<string>("extra",{id,key:"screens"})||"[]")
        .map((f:{at:number;text:string;description?:string})=>[f.at,f.text,f.description||""]);
      const sources=q&&history?await invoke<[string,string][]>("references",{id,question:q}):[];
      if(job.current!==key){if(active.current===session)finish?.();return;}
-     const response=await invoke<Result>("assistant",{request:{job:key,model,git:!!q&&git,mcp:!!q&&mcp,categories:q?categories:[],collectDocuments:!q&&context,sources:q?[...sources,...docs]:context?docs:[],question:q,transcript,notes,screens,items:q?data.items.filter(item=>!item.hidden&&!item.superseded):[],language:pt?"Portuguese":"English",agenda:data.agenda,glossary:data.glossary}});
+     const response=await invoke<Result>("assistant",{request:{job:key,model,git:!!q&&git,mcp:!!q&&mcp,categories:q?categories:[],collectDocuments:!q&&context,sources:q?[...sources,...docs]:context?docs:[],question:q,transcript:delta?.text??transcript,notes,screens,items:q?data.items.filter(item=>!item.hidden&&!item.superseded):[],language:pt?"Portuguese":"English",agenda:data.agenda,glossary:data.glossary}});
      if(active.current!==session)return;
      if(job.current!==key){finish?.();return;}
      if(q){
@@ -108,14 +112,22 @@ export function Assistant({id,pt,transcript,notes,suggest,finish,jump,elapsed,tu
        setStatus((response.consulted||[]).join(" / "));
        setProposal(response);
        const final=!!(suggest||finish);
-       const items=reconcile(data.items,response.items,transcript,final,turns);
-       await save({...data,proposal:{...response,items:[]},background:final?false:data.background,reviewModel:final?undefined:data.reviewModel,items});
+       const items=reconcile(data.items,response.items,latest.current.transcript,final,latest.current.turns);
+       await save({...data,proposal:{...response,items:[]},background:final?false:data.background,reviewModel:final?undefined:data.reviewModel,items},true);
+     }
+     if(delta&&active.current===session){
+       processed.current=delta.current;
+       batch.current=undefined;
      }
      finish?.();
    }catch(e){
      if(active.current===session){
+       if(delta){
+         setAuto(false);batch.current=undefined;
+         await save({...data,background:false,reviewModel:undefined});
+       }
        const message=job.current===key?String(e):label("Interrompido","Stopped");
-       setError(message);finish?.(message)
+       setError(delta?label("Coleta pausada. Confira o modelo e reative para tentar novamente. ","Collection paused. Check the model and re-enable to retry. ")+message:message);finish?.(message)
      }
    }
    finally{
@@ -134,11 +146,19 @@ export function Assistant({id,pt,transcript,notes,suggest,finish,jump,elapsed,tu
  pulse.current=()=>{
    if(!auto||!loaded||!model)return;
    const now=performance.now();
-   const next=collect(batch.current,transcript,now);
+   const delta=pendingSpeech(processed.current,turns??[]);
+   const next=collect(batch.current,delta.text,now,backlogged);
    batch.current=next;
-   if(busy||job.current||!next.due)return;
-   batch.current={...next,previous:transcript,since:now,due:false};
-   void ask("");
+   if(busy||job.current)return;
+   if(!delta.text){
+     if(turns&&turns.length&&transcript.trim()){
+       const items=reconcile(data.items,[],transcript,false,turns);
+       if(items.some((x,i)=>x.superseded!==data.items[i].superseded))void save({...data,items});
+     }
+     return;
+   }
+   if(!next.due)return;
+   void ask("",delta);
  };
  useEffect(()=>{
    batch.current=undefined;
@@ -209,8 +229,9 @@ export function Assistant({id,pt,transcript,notes,suggest,finish,jump,elapsed,tu
       const enabled=e.target.checked;
       setAuto(enabled);
       void save({...data,background:enabled,reviewModel:enabled?model:undefined});
-    }}/>{label("Coletar novas falas a cada 30–90 segundos e revisar em segundo plano após transcrever","Collect new speech every 30–90 seconds and review in the background after transcription")}</label>}
+    }}/>{label("Coletar novas falas a cada 30–90 segundos (até 3 min com atraso) e revisar após transcrever","Collect new speech every 30–90 seconds (up to 3 min with backlog) and review after transcription")}</label>}
     {suggest&&data.reviewModel&&<button onClick={()=>save({...data,background:false,reviewModel:undefined})}>{label("Desativar revisão pendente","Disable pending review")}</button>}
+    {auto&&backlogged&&<p role="status">{label("Aguardando a transcrição ao vivo. A coleta pode esperar até 3 minutos.","Waiting for live transcription. Collection may wait up to 3 minutes.")}</p>}
     <button disabled={!model||!transcript} onClick={()=>ask("")}>{label("Coletar tarefas, decisões e perguntas","Collect tasks, decisions and questions")}</button>
     {proposal&&suggest&&<button onClick={()=>suggest(proposal.title,proposal.tags.join(", "))}>{label("Usar sugestão","Use suggestion")} · {proposal.title} · {proposal.tags.join(", ")}</button>}
     {proposal&&suggest&&<button onClick={()=>{setProposal(undefined);void save({...data,proposal:undefined})}}>{label("Dispensar sugestão","Dismiss suggestion")}</button>}

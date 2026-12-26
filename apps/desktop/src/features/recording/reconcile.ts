@@ -46,5 +46,14 @@ export function reconcile(old:Item[],incoming:Item[],transcript:string,final:boo
     byQuote.set(key(next),result.length);
     result.push({...next,provisional:!final});
   }
+  // Retire machine drafts whose supporting speech was removed. Edits,
+  // dismissals, confirmations and resolutions always remain user-owned.
+  if(final||turns){
+    for(const item of result){
+      if(!item.provisional||protectedItem(item))continue;
+      if(!transcript.includes(item.quote))item.superseded=true;
+      else if(item.superseded&&!final)item.superseded=false;
+    }
+  }
   return result;
 }

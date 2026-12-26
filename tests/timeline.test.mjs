@@ -116,3 +116,39 @@ test("invalid preferences never coerce strings to enabled flags",()=>{
   time_zone:"bad",no_speech_threshold:2,group_speaker_max_turns:1.5,echo_cancellation:true};
  assert.deepEqual(legacyPreferences(JSON.stringify(data),[],false).entries,{});
 });
+
+import {pendingSpeech} from "../apps/desktop/src/features/recording/collection.ts";
+test("live queue defers collection for at most three minutes",()=>{
+ const text="[00:01] A: review";
+ const first=collect(undefined,text,0,true);
+ assert.equal(collect(first,text,90000,true).due,false);
+ assert.equal(collect(first,text,179999,true).due,false);
+ assert.equal(collect(first,text,180000,true).due,true);
+ assert.equal(collect(first,text,65000,false).due,true);
+});
+test("collect only changed turns and keep previous snapshot intact on failure",()=>{
+ const turns=[{id:"a",line:"one"},{id:"b",line:"two"}];
+ const previous=pendingSpeech(new Map(),turns).current;
+ const updated=[{id:"a",line:"corrected"},turns[1],{id:"c",line:"new"}];
+ const delta=pendingSpeech(previous,updated);
+ assert.equal(delta.text,"corrected\nnew");
+ assert.equal(pendingSpeech(previous,updated).text,delta.text);
+ assert.equal(pendingSpeech(delta.current,updated).text,"");
+});
+test("removed evidence retires only unprotected drafts",()=>{
+ const draft={kind:"task",text:"Send",owner:"",quote:"send today",provisional:true,turn:"a"};
+ assert.equal(reconcile([draft],[],"unrelated",false,[])[0].superseded,true);
+ for(const flag of ["hidden","done","edited","confirmed"]){
+   const protectedItem={...draft,[flag]:true};
+   assert.deepEqual(reconcile([protectedItem],[],"unrelated",true),[protectedItem]);
+ }
+});
+test("revisions cannot recreate dismissed, resolved or confirmed decisions",()=>{
+ const first={kind:"decision",text:"Use A",owner:"",quote:"Use A",turn:"a",provisional:true};
+ const next={kind:"decision",text:"Use B",owner:"",quote:"Use B"};
+ for(const flag of ["hidden","done","confirmed","edited"]){
+   const saved={...first,[flag]:true};
+   const turns=[{id:"a",line:"Use B"}];
+   assert.deepEqual(reconcile([saved],[next],"Use B",false,turns),[saved]);
+ }
+});

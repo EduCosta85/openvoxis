@@ -18,6 +18,16 @@ let clipIndex=-1,released=0;
 w.URL.createObjectURL=()=>"blob:preview";
 w.URL.revokeObjectURL=()=>released++;
 w.HTMLMediaElement.prototype.play=async()=>{};
+const calls=[];
+let liveRows=[],clock=0,delayed=false;
+const intervals=new Map();
+const schedule=w.setInterval.bind(w);
+w.setInterval=(fn,ms,...args)=>{
+ if(ms===1500||ms===5000){intervals.set(ms,fn);return schedule(()=>{},60000)}
+ return schedule(fn,ms,...args);
+};
+const monotonic=w.performance.now.bind(w.performance);
+w.performance.now=()=>monotonic()+clock;
 let speakerName="Sam",added=false;
 const region=JSON.stringify(["Sam",[1280,800,120,80,980,620]]);
 let snapshot=null,accessChecks=0,confirmed=null;
@@ -66,7 +76,7 @@ w.__TAURI_INTERNALS__={convertFileSrc:path=>"file://"+path,transformCallback:()=
     if(a.action==="start"){
      plan=a.options.plan;
      row={id:"dd83e3ab-1360-4040-b3c8-19ce3afe398e",title:"Synthetic",status:"running",tags:"",notes:"",transcript:"",duration_ms:0,started_ms:Date.now()};
-     extras.assistant=JSON.stringify({...plan,covered:[],items:[],chat:[]});
+     extras.assistant=JSON.stringify({...plan,reviewModel:plan.automatic&&plan.model||undefined,background:!!plan.model,covered:[],items:[],chat:[]});
     }
     if(a.action==="stop")row={...row,status:"completed",duration_ms:62000,transcript:"[00:00] "+speaker+": Hello\n[00:03] "+speaker+": Welcome\n[00:08] Lee: Thanks"};
     return row?[row]:[];
@@ -74,7 +84,12 @@ w.__TAURI_INTERNALS__={convertFileSrc:path=>"file://"+path,transformCallback:()=
     assert.equal(a.id,row.id);assert.equal(a.system,true);added=true;return;
   case "tracks":return row.status==="running"?["mic.wav"]:[];
   case "extra":if(a.value!==undefined)extras[a.key]=a.value;return extras[a.key]||"";
-  case "live_text":return [[],""];
+  case "live_text":return [liveRows,"",delayed];
+  case "assistant":
+    if(!a.request.transcript)return [];
+    calls.push(a.request.transcript);
+    if(calls.length===2)throw "Synthetic unavailable";
+    return {items:[],title:"Demo",tags:[],answers:[]};
   case "report":reported=a;return true;
   case "edit":edited=a;return true;
   default:return [];
@@ -149,6 +164,7 @@ async function run(){
  await click(find("label","Microphone").querySelector("input"));
  await click(find("summary","Prepare meeting"));
  await input(find("label","Agenda,").querySelector("textarea"),"First\nSecond");
+ if(!queued)await input(find("label","Local model").querySelector("input"),"local-test");
  await input(find("label","Planned minutes").querySelector("input"),"5");
  await click([...doc.querySelectorAll("button")].find(b=>b.textContent==="Record"));
  await click(find("button","Add system audio"));
@@ -160,6 +176,22 @@ async function run(){
  await click(find("label","First").querySelector("input"));
  assert.deepEqual(JSON.parse(extras.assistant).covered,["First"]);
  if(!queued){
+   const pulse=async seconds=>{clock+=seconds*1000;intervals.get(5000)();await wait()};
+   const poll=async()=>{intervals.get(1500)();await wait()};
+   liveRows=[["a","[00:00] A: First item"]];delayed=true;
+   await poll();await pulse(0);await pulse(95);
+   assert.equal(calls.length,0);
+   await pulse(90);
+   assert.deepEqual(calls,[liveRows[0][1]]);
+   delayed=false;
+   liveRows=[...liveRows,["b","[00:35] B: Second item"]];
+   await poll();await pulse(0);await pulse(35);
+   assert.equal(calls[1],liveRows[1][1]);
+   assert.match(doc.body.textContent,/Collection paused/);
+   await click(find("label","Collect new speech").querySelector("input"));
+   await pulse(40);
+   assert.equal(calls[2],liveRows[1][1]);
+   await click(find("label","Collect new speech").querySelector("input"));
    await click(find("summary","Screens and recognized text"));
    await click(find("button","Retry text recognition"));
    assert.ok(doc.body.textContent.includes("Recovered slide"));
