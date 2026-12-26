@@ -32,6 +32,7 @@ export function Screens({id,at,pt,jump,live,onFrames}:{onFrames?:(frames:Frame[]
  }
  const [choices,setChoices]=useState<[string,string][]>([]);
  const [selected,setSelected]=useState("");
+ const [heic,setHeic]=useState(false);
  const [similar,setSimilar]=useState(false);
  const [autoRegion,setAutoRegion]=useState(false);
  const [teamsOnly,setTeamsOnly]=useState(false);
@@ -66,7 +67,7 @@ export function Screens({id,at,pt,jump,live,onFrames}:{onFrames?:(frames:Frame[]
          if(stopped)return;
          previous=who;setPresenter(who);
        }
-       const expected=(!teamsOnly||who)?await invoke<string|null>("add_screen",{id,at:Math.floor(time.current),target:selected,capture:false,similar,margins,sharedRegion:region?signal:null}):null;
+       const expected=(!teamsOnly||who)?await invoke<string|null>("add_screen",{id,at:Math.floor(time.current),target:selected,capture:false,similar,heic,margins,sharedRegion:region?signal:null}):null;
        if(stopped)return;
        const frames=await refresh();
        if(!stopped&&!autoFailed&&autoVision&&vision.trim()&&expected&&!describing.current&&figureCandidate(frames.find(f=>f.path===expected))){
@@ -88,7 +89,7 @@ export function Screens({id,at,pt,jump,live,onFrames}:{onFrames?:(frames:Frame[]
      stopped=true;clearTimeout(timer);
      if(teamsOnly)void invoke("share_event",{id,name:""}).then(refresh).catch(()=>{});
    };
- },[id,watch,selected,live,teamsOnly,autoRegion,similar,margins,autoVision,vision]);
+ },[id,watch,selected,live,teamsOnly,autoRegion,similar,heic,margins,autoVision,vision]);
  const mac=/Mac/.test(navigator.platform);
  async function refresh(){
    const raw=await invoke<string>("extra",{id,key:"screens"});
@@ -135,6 +136,7 @@ export function Screens({id,at,pt,jump,live,onFrames}:{onFrames?:(frames:Frame[]
         <label><input type="checkbox" checked={autoVision} onChange={e=>setAutoVision(e.target.checked)}/>{label("Descrever possíveis figuras automaticamente no Ollama local","Automatically describe possible figures with local Ollama")}</label>
         {autoVision&&<label>{label("Modelo visual local","Local vision model")}<input value={vision} onChange={e=>setVision(e.target.value)}/></label>}
         <p>{label("Salva a área selecionada da janela com OCR, inclusive mensagens e mudanças de conteúdo, até parar ou encerrar a gravação.","Saves the selected window area with OCR, including messages and content changes, until snapshots or recording stop.")}</p>
+        {mac&&<label><input type="checkbox" checked={heic} onChange={e=>setHeic(e.target.checked)}/>{label("Comprimir capturas da janela em HEIC (com perda de detalhes)","Compress window screenshots as HEIC (lossy)")}</label>}
         <label><input type="checkbox" checked={similar} onChange={e=>setSimilar(e.target.checked)}/>{label("Ignorar pequenas mudanças visuais quando o texto reconhecido for igual (pode omitir detalhes)","Skip small visual changes with identical recognized text (may omit details)")}</label>
         <label><input type="checkbox" checked={teamsOnly} onChange={e=>setTeamsOnly(e.target.checked)}/>{label("Somente quando detectar compartilhamento na janela do Teams (experimental)","Only when sharing is detected in the selected Teams window (experimental)")}</label>
         {teamsOnly&&<label><input type="checkbox" checked={autoRegion} onChange={e=>setAutoRegion(e.target.checked)}/>{label("Recortar automaticamente a apresentação recebida. Sem uma área identificável, a captura fica pausada. As margens manuais continuam valendo.","Automatically crop the incoming presentation. Snapshots pause when the area is unknown. Manual margins still apply.")}</label>}
@@ -151,7 +153,7 @@ export function Screens({id,at,pt,jump,live,onFrames}:{onFrames?:(frames:Frame[]
    {!watch&&images.some(f=>f.path)&&<label>{label("Modelo visual local do Ollama","Local Ollama vision model")}
      <input value={vision} onChange={e=>setVision(e.target.value)}/></label>}
    {images.map((frame,i)=><div key={i}>
-     <ScreenCard frame={frame} pt={pt} jump={jump}/>
+     <ScreenCard id={id} frame={frame} pt={pt} jump={jump}/>
      {frame.path&&frame.error&&!frame.text&&<button disabled={busy||watch} onClick={()=>retryOcr(frame.path!)}>
        {label("Tentar ler o texto novamente","Retry text recognition")}</button>}
      {frame.path&&<button disabled={busy||watch||!vision.trim()} onClick={()=>describe(frame.path!)}>
@@ -160,16 +162,43 @@ export function Screens({id,at,pt,jump,live,onFrames}:{onFrames?:(frames:Frame[]
  </details></>
 }
 
-export function ScreenCard({frame,pt,jump}:{frame:Frame;pt:boolean;jump?:(time:number)=>void}){
+export function ScreenCard({id,frame,pt,jump}:{id:string;frame:Frame;pt:boolean;jump?:(time:number)=>void}){
  return <div>
      <button disabled={!jump} onClick={()=>jump?.(frame.at)}>{Math.floor(frame.at/60)}:{String(Math.floor(frame.at%60)).padStart(2,"0")}</button>
      {frame.type==="share_start"?<b>{pt?"Início do compartilhamento":"Screen sharing started"}</b>:
        frame.type==="share_end"?<b>{pt?"Fim do compartilhamento":"Screen sharing ended"}</b>:
        frame.type==="figure"?<b>{pt?"Descrição de figura":"Figure description"}</b>:
-       frame.path?<details><summary><img loading="lazy" width="144" alt="" src={convertFileSrc(frame.path)}/></summary>
-       <img loading="lazy" width="100%" alt={pt?"Captura":"Screenshot"} src={convertFileSrc(frame.path)}/></details>:<p>{pt?"Imagem indisponível":"Image unavailable"}</p>}
+       frame.path?<Preview key={frame.path} id={id} path={frame.path} pt={pt}/>:<p>{pt?"Imagem indisponível":"Image unavailable"}</p>}
      {frame.description&&<p><b>{pt?"Descrição gerada":"Generated description"}</b> · {frame.description}</p>}
      {!!frame.error&&<p>{frame.error}</p>}
      {frame.text.length>320?<details><summary>{frame.text.slice(0,160)}…</summary><pre>{frame.text}</pre></details>:<pre>{frame.text}</pre>}
  </div>
+}
+
+
+function Preview({id,path,pt}:{id:string;path:string;pt:boolean}){
+ const host=useRef<HTMLDetailsElement>(null);
+ const [source,setSource]=useState<string>();
+ const [failed,setFailed]=useState(false);
+ const compressed=path.endsWith(".heic");
+ useEffect(()=>{
+   if(!compressed||!host.current)return;
+   let disposed=false;
+   let url:string|undefined;
+   const observer=new IntersectionObserver(([entry])=>{
+     if(!entry.isIntersecting||disposed)return;
+     observer.disconnect();
+     invoke<ArrayBuffer>("frame_preview",{id,expected:path}).then(data=>{
+       if(disposed)return;
+       url=URL.createObjectURL(new Blob([data],{type:"image/png"}));
+       setSource(url);
+     }).catch(()=>{if(!disposed)setFailed(true)});
+   });
+   observer.observe(host.current);
+   return ()=>{disposed=true;observer.disconnect();if(url)URL.revokeObjectURL(url)};
+ },[id,path,compressed]);
+ const src=compressed?source:convertFileSrc(path);
+ if(failed)return <p>{pt?"Imagem indisponível":"Image unavailable"}</p>;
+ return <details ref={host}><summary>{src?<img loading="lazy" width="144" alt="" src={src}/>:"HEIC…"}</summary>
+   {src&&<img loading="lazy" width="100%" alt={pt?"Captura":"Screenshot"} src={src}/>}</details>;
 }

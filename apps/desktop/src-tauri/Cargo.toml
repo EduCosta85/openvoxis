@@ -23,3 +23,4 @@ jiff = "0.2"
 regex = "1"
 sysinfo = { version = "0.32", default-features = false, features = ["system"] }
 png = "0.18"
+sha2 = "0.11"

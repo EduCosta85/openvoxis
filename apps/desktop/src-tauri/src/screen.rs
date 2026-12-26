@@ -50,6 +50,7 @@ pub async fn add_screen(
     at: u64,
     capture: bool,
     similar: Option<bool>,
+    heic: Option<bool>,
     shared_region: Option<String>,
     margins: Option<[u8; 4]>,
     target: Option<String>,
@@ -146,6 +147,14 @@ pub async fn add_screen(
                 return Ok(None);
             }
         }
+        let mut source_hash=None;
+        if heic==Some(true) && target.is_some(){
+            if let Some(compressed)=convert(&path,"heic"){
+                source_hash=digest(&path);
+                pending=compressed;
+            }
+        }
+        let path=pending.0.clone().ok_or("Missing frame")?;
         let problem = result.as_ref().err().cloned();
         let state = app.state::<App>();
         let db = state.0.lock().map_err(|_| "Storage unavailable")?;
@@ -158,7 +167,7 @@ pub async fn add_screen(
         } else {
             serde_json::from_str(&raw).map_err(|e| e.to_string())?
         };
-        events.push(json!({"at":at,"path":path,"text":result.unwrap_or_default(),"error":problem}));
+        events.push(json!({"at":at,"path":path,"sourceHash":source_hash,"text":result.unwrap_or_default(),"error":problem}));
         events.sort_by(|a, b| {
             a["at"]
                 .as_f64()
@@ -190,7 +199,9 @@ pub fn clear(db: &Store, dir: &Path, id: &str) -> Result<(), String> {
                 || !path
                     .file_name()
                     .is_some_and(|p| p.to_string_lossy().starts_with("screen-"))
-                || path.extension().is_none_or(|ext| ext != "png")
+                || path
+                    .extension()
+                    .is_none_or(|ext| ext != "png" && ext != "heic")
             {
                 return Err("Unexpected image path".into());
             }
@@ -326,6 +337,12 @@ fn duplicate(events: &[Value], path: &Path) -> bool {
     if previous.parent() != path.parent() || previous.is_symlink() || !previous.is_file() {
         return false;
     }
+    if previous.extension().is_some_and(|e| e == "heic") {
+        return events
+            .last()
+            .and_then(|v| v["sourceHash"].as_str())
+            .is_some_and(|hash| digest(path).as_deref() == Some(hash));
+    }
     match (fs::metadata(previous), fs::metadata(path)) {
         (Ok(a), Ok(b)) if a.len() == b.len() && a.len() <= 32 * 1024 * 1024 => {
             matches!((fs::read(previous),fs::read(path)),(Ok(x),Ok(y)) if x==y)
@@ -371,6 +388,7 @@ pub async fn describe_frame(
     let path = stored_image(&state, &key, &expected)?;
     let image = path.clone();
     let output = tauri::async_runtime::spawn_blocking(move || {
+        let temp = png_copy(&image)?;
         std::process::Command::new(python)
             .args([
                 "-I",
@@ -381,7 +399,7 @@ pub async fn describe_frame(
                 &model,
                 if pt { "pt" } else { "en" },
             ])
-            .arg(image)
+            .arg(temp.0.as_ref().unwrap_or(&image))
             .output()
     })
     .await
@@ -593,7 +611,10 @@ fn near_duplicate(last: &Value, path: &Path, text: &str) -> bool {
     if previous.parent() != path.parent() {
         return false;
     }
-    compare_png(previous, path).unwrap_or(false)
+    let Ok(temp) = png_copy(previous) else {
+        return false;
+    };
+    compare_png(temp.0.as_deref().unwrap_or(previous), path).unwrap_or(false)
 }
 
 // Decode bounded rows. Any unsupported image or decoding error keeps the new frame.
@@ -785,7 +806,9 @@ fn stored_image(state: &App, key: &str, expected: &str) -> Result<PathBuf, Strin
         || !path
             .file_name()
             .is_some_and(|name| name.to_string_lossy().starts_with("screen-"))
-        || path.extension().is_none_or(|ext| ext != "png")
+        || path
+            .extension()
+            .is_none_or(|ext| ext != "png" && ext != "heic")
     {
         return Err("Invalid screen path".into());
     }
@@ -856,4 +879,105 @@ pub fn capture_access() -> Value {
     {
         Value::Null
     }
+}
+
+fn digest(path: &Path) -> Option<String> {
+    use sha2::{Digest, Sha256};
+    if fs::metadata(path).ok()?.len() > 32 * 1024 * 1024 {
+        return None;
+    }
+    Some(
+        Sha256::digest(fs::read(path).ok()?)
+            .iter()
+            .map(|b| format!("{b:02x}"))
+            .collect(),
+    )
+}
+
+fn convert(path: &Path, format: &str) -> Option<PendingImage> {
+    #[cfg(target_os = "macos")]
+    {
+        let meta = fs::symlink_metadata(path).ok()?;
+        if !meta.is_file() || meta.len() > 32 * 1024 * 1024 {
+            return None;
+        }
+        let dest = path.with_file_name(format!("screen-{}.{}", uuid::Uuid::new_v4(), format));
+        let pending = PendingImage(Some(dest.clone()));
+        let status = std::process::Command::new("/usr/bin/sips")
+            .args(["-s", "format", format])
+            .arg(path)
+            .arg("--out")
+            .arg(&dest)
+            .output()
+            .ok()?;
+        if status.status.success() && fs::metadata(&dest).ok()?.len() > 0 {
+            return Some(pending);
+        }
+    }
+    #[cfg(not(target_os = "macos"))]
+    let _ = (path, format);
+    None
+}
+
+fn png_copy(path: &Path) -> std::io::Result<PendingImage> {
+    if path.extension().is_some_and(|e| e == "heic") {
+        return convert(path, "png").ok_or_else(|| std::io::Error::other("Cannot decode HEIC"));
+    }
+    Ok(PendingImage(None))
+}
+
+#[tauri::command]
+pub async fn frame_preview(
+    app: tauri::AppHandle,
+    id: String,
+    expected: String,
+) -> Result<tauri::ipc::Response, String> {
+    let key = uuid::Uuid::parse_str(&id)
+        .map_err(|e| e.to_string())?
+        .to_string();
+    let path = stored_image(&app.state::<App>(), &key, &expected)?;
+    tauri::async_runtime::spawn_blocking(move || {
+        let temp = png_copy(&path).map_err(|e| e.to_string())?;
+        let png = temp.0.as_ref().ok_or("Expected HEIC")?;
+        if fs::metadata(png).map_err(|e| e.to_string())?.len() > 32 * 1024 * 1024 {
+            return Err("Preview too large".to_string());
+        }
+        Ok(tauri::ipc::Response::new(
+            fs::read(png).map_err(|e| e.to_string())?,
+        ))
+    })
+    .await
+    .map_err(|e| e.to_string())?
+}
+
+#[cfg(target_os = "macos")]
+#[test]
+fn heic_round_trip_and_duplicate() {
+    let dir = std::env::temp_dir().join(uuid::Uuid::new_v4().to_string());
+    fs::create_dir(&dir).unwrap();
+    let source = dir.join("screen-source.png");
+    {
+        let mut encoder = png::Encoder::new(fs::File::create(&source).unwrap(), 256, 256);
+        encoder.set_color(png::ColorType::Rgb);
+        encoder
+            .write_header()
+            .unwrap()
+            .write_image_data(&vec![128; 256 * 256 * 3])
+            .unwrap();
+    }
+    {
+        let saved = convert(&source, "heic").unwrap();
+        let heic = saved.0.as_ref().unwrap();
+        let frames = [json!({"path":heic,"sourceHash":digest(&source)})];
+        assert!(duplicate(&frames, &source));
+        let decoded = png_copy(heic).unwrap();
+        assert!(fs::read(decoded.0.as_ref().unwrap())
+            .unwrap()
+            .starts_with(b"\x89PNG"));
+        fs::write(&source, b"invalid").unwrap();
+        assert!(!duplicate(&frames, &source));
+        assert!(convert(&source, "heic").is_none());
+    }
+    fs::remove_file(source).unwrap();
+    fs::remove_dir(dir).unwrap();
 }

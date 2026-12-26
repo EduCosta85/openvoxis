@@ -614,7 +614,7 @@ function Tracks({raw,profiles,refresh,row,pt,update,locked,remove,reviewing}:{ra
           )}
           {parts.length>1&&<header><strong>{speaker&&profiles[speaker]||speaker}</strong> · {parts.length} <button onClick={()=>copy(lines.join("\n"))}>{pt?"Copiar bloco":"Copy block"}</button></header>}
           {parts.map((m,i)=>m.kind==="screen"?
-            <ScreenCard key={i} frame={m.frame} pt={pt} jump={paths.length?t=>void play(t):undefined}/>:
+            <ScreenCard id={row.id} key={i} frame={m.frame} pt={pt} jump={paths.length?t=>void play(t):undefined}/>:
             <div key={i} className="moment"><button className={"utterance "+m.kind} aria-current={current===first+i?"time":undefined}
               disabled={!paths.length} onClick={()=>void play(m.at)}>{m.kind==="note"?"★ ":""}{lines[i]}</button>
               <button onClick={()=>copy(lines[i])}>{pt?"Copiar":"Copy"}</button>

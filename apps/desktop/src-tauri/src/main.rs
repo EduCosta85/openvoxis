@@ -260,6 +260,7 @@ fn main() {
             inputs,
             live::live_text,
             screen::add_screen,
+            screen::frame_preview,
             screen::retry_ocr,
             screen::capture_access,
             screen::available_windows,
