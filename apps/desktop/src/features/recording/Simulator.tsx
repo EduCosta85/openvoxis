@@ -31,7 +31,7 @@ export function Simulator() {
   const t = messages[lang];
   const pt = lang === "pt-BR";
   const [automaticDefault,setAutomaticDefault]=useState(localStorage.getItem("assistant-default")!=="false");
-  const [plan,setPlan]=useState({agenda:"",glossary:"",minutes:0,automatic:automaticDefault});
+  const [plan,setPlan]=useState({agenda:"",glossary:"",minutes:0,retentionDays:30,automatic:automaticDefault});
   const [assistantModel,setAssistantModel]=useState(localStorage.getItem("ollama")||"");
   useEffect(()=>{
     const sync=()=>setAssistantModel(localStorage.getItem("ollama")||"");
@@ -210,7 +210,7 @@ export function Simulator() {
     setBusy(true);
     try {
       const data=await sessions(action, active?.id, mic, system, live, language, devices.some(([id])=>id===input)?input:"",acoustic,manual,action==="start"&&real?{...plan,model:plan.automatic&&live&&!manual&&!recovery?assistantModel.trim():""}:undefined);
-      if(action==="start"&&real)setPlan({agenda:"",glossary:"",minutes:0,automatic:automaticDefault});
+      if(action==="start"&&real)setPlan({agenda:"",glossary:"",minutes:0,retentionDays:30,automatic:automaticDefault});
       capturing.current=data.some(r=>r.status==="running");
       setRows(data);
       if(!data.some(r=>r.status==="running"))void processQueue();
@@ -320,6 +320,14 @@ export function Simulator() {
           <label>{pt?"Pauta, um assunto por linha":"Agenda, one topic per line"}<textarea maxLength={12000} value={plan.agenda} onChange={e=>setPlan({...plan,agenda:e.target.value})}/></label>
           <label>{pt?"Glossário":"Glossary"}<input maxLength={2000} value={plan.glossary} onChange={e=>setPlan({...plan,glossary:e.target.value})}/></label>
           <label>{pt?"Duração prevista em minutos":"Planned minutes"}<input type="number" min={1} max={1440} value={plan.minutes||""} onChange={e=>setPlan({...plan,minutes:Math.max(0,Math.min(1440,Math.floor(Number(e.target.value))))})}/></label>
+          <label>{pt?"Revisar áudio após a transcrição":"Review audio after transcription"}
+            <select value={plan.retentionDays} onChange={e=>setPlan({...plan,retentionDays:Number(e.target.value)})}>
+              <option value="-1">{pt?"Nunca apagar":"Keep forever"}</option>
+              <option value="0">{pt?"Assim que o texto for salvo":"As soon as the transcript is saved"}</option>
+              {[7,30,90,365].map(n=><option key={n} value={n}>{n} {pt?"dias":"days"}</option>)}
+            </select>
+          </label>
+          <small>{pt?"Somente nesta gravação. Apagar exige sua confirmação.":"This recording only. Deletion requires confirmation."}</small>
           {!manual&&!recovery&&live&&<label><input type="checkbox" checked={plan.automatic} onChange={e=>setPlan({...plan,automatic:e.target.checked})}/>{pt?"Coletar com Ollama e revisar em segundo plano":"Collect with Ollama and review in background"}</label>}
           {!manual&&!recovery&&live&&plan.automatic&&<label>{pt?"Modelo local":"Local model"}<input value={assistantModel} onChange={e=>{setAssistantModel(e.target.value);localStorage.setItem("ollama",e.target.value.trim())}}/></label>}
         </details>}

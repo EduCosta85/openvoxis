@@ -65,6 +65,10 @@ fn sessions(
                                 .as_ref()
                                 .is_some_and(|o| o["manualTranscription"] == true);
                         if let Some(plan) = options.as_ref().and_then(|o| o.get("plan")) {
+                            if let Some(days) = plan["retentionDays"].as_i64() {
+                                db.put(&session.id, "retention_days", &days.to_string())
+                                    .map_err(|e| e.to_string())?;
+                            }
                             let saved = meeting::prepare(plan, automatic);
                             db.put(&session.id, "assistant", &saved.to_string())
                                 .map_err(|e| e.to_string())?;
@@ -489,7 +493,11 @@ async fn transcribe(
             db.put(
                 &id,
                 "expires",
-                &(app.1.now_ms() + 30 * 86_400_000i64).to_string(),
+                &media::first_deadline(
+                    app.1.now_ms(),
+                    &db.get(&id, "retention_days").map_err(|e| e.to_string())?,
+                )
+                .to_string(),
             )
             .map_err(|e| e.to_string())?;
         }
@@ -524,7 +532,10 @@ fn extra(
 ) -> Result<String, String> {
     let db = app.0.lock().map_err(|_| "Storage unavailable")?;
     if let Some(v) = value {
-        if matches!(key.as_str(), "expected_tracks" | "all_tracks") {
+        if matches!(
+            key.as_str(),
+            "expected_tracks" | "all_tracks" | "retention_days" | "expires"
+        ) {
             return Err("Read-only capture metadata".into());
         }
         db.put(&id, &key, &v).map_err(|e| e.to_string())?

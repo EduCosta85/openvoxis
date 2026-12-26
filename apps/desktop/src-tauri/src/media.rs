@@ -334,6 +334,30 @@ pub fn due_audio(app: State<App>) -> Result<Vec<String>, String> {
         .collect())
 }
 
+pub fn first_deadline(now: i64, raw: &str) -> i64 {
+    match raw {
+        "" => now + 30 * 86_400_000,
+        "0" | "7" | "30" | "90" | "365" => now + raw.parse::<i64>().unwrap() * 86_400_000,
+        _ => -1,
+    }
+}
+
+#[test]
+fn review_starts_at_first_complete_transcript() {
+    let now = 123456789;
+    assert_eq!(first_deadline(now, ""), now + 30 * 86_400_000);
+    assert_eq!(first_deadline(now, "0"), now);
+    for days in [7i64, 30, 90, 365] {
+        assert_eq!(
+            first_deadline(now, &days.to_string()),
+            now + days * 86_400_000
+        );
+    }
+    for raw in ["-1", "-2", "broken", "00", "1"] {
+        assert_eq!(first_deadline(now, raw), -1);
+    }
+}
+
 #[tauri::command]
 pub fn retention(
     app: State<App>,

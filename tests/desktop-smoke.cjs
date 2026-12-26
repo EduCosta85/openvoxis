@@ -165,12 +165,16 @@ async function run(){
  await click(find("summary","Prepare meeting"));
  await input(find("label","Agenda,").querySelector("textarea"),"First\nSecond");
  if(!queued)await input(find("label","Local model").querySelector("input"),"local-test");
+ const retention=find("label","Review audio after transcription").querySelector("select");
+ assert.equal(retention.value,"30");
+ retention.value="0";
+ retention.dispatchEvent(new w.Event("change",{bubbles:true}));
  await input(find("label","Planned minutes").querySelector("input"),"5");
  await click([...doc.querySelectorAll("button")].find(b=>b.textContent==="Record"));
  await click(find("button","Add system audio"));
  assert.equal(added,true);
  assert.equal(find("button","Add system audio"),undefined);
- assert.equal(plan.minutes,5);assert.equal(plan.agenda,"First\nSecond");
+ assert.equal(plan.retentionDays,0);assert.equal(plan.minutes,5);assert.equal(plan.agenda,"First\nSecond");
  assert.match(doc.body.textContent,/2 topics remaining/);
  await click(find("summary","Assistant and chat"));
  await click(find("label","First").querySelector("input"));
