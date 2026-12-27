@@ -424,6 +424,7 @@ async fn transcribe(
                 .args(paths)
                 .spawn()
                 .map_err(|e| e.to_string())?;
+            let _group = jobs::guard(&mut child)?;
             if let Some(mut input) = child.stdin.take() {
                 if let Err(e) =
                     input.write_all(serde_json::Value::Object(profiles).to_string().as_bytes())
@@ -606,6 +607,7 @@ async fn assistant(
             .stderr(Stdio::piped())
             .spawn()
             .map_err(|e| e.to_string())?;
+        let _group = jobs::guard(&mut child)?;
         let mut input = child.stdin.take().unwrap();
         if let Err(e) = input
             .write_all(BUNDLE.as_bytes())

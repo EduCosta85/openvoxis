@@ -43,4 +43,6 @@ async function run(){
   play();
   await report({paused,afterJump:position()});
 }
-run().catch(error=>report({error:String(error)}));
+run().catch(error=>report({error:String(error),tracks:[...document.querySelectorAll("audio")].map(p=>({
+  duration:p.duration,position:p.currentTime,paused:p.paused,error:p.error?.code,ready:p.readyState
+}))}));

@@ -6,6 +6,7 @@ use std::sync::Arc;
 #[derive(Default)]
 pub struct Live {
     child: Option<Child>,
+    group: Option<jobs::ProcessGroup>,
     reapers: Vec<std::thread::JoinHandle<()>>,
     sender: Option<std::sync::mpsc::Sender<()>>,
     timings: Arc<Mutex<std::collections::BTreeMap<String, (Option<f64>, f64, Option<f64>)>>>,
@@ -20,6 +21,7 @@ impl Live {
             let _ = child.kill();
             let _ = child.wait();
         }
+        self.group = None;
         for reaper in self.reapers.drain(..) {
             let _ = reaper.join();
         }
@@ -28,8 +30,10 @@ impl Live {
         self.reapers.retain(|task| !task.is_finished());
         self.sender = None;
         if let Some(mut child) = self.child.take() {
+            let group = self.group.take();
             drop(child.stdin.take());
             self.reapers.push(std::thread::spawn(move || {
+                let _group = group;
                 for _ in 0..100 {
                     if matches!(child.try_wait(), Ok(Some(_))) {
                         return;
@@ -128,6 +132,7 @@ impl Live {
             .stderr(Stdio::null())
             .spawn()
             .map_err(|e| e.to_string())?;
+        self.group = Some(jobs::guard(&mut child)?);
         let stdout = child.stdout.take().unwrap();
         if options["liveVoices"] == true {
             let mut stdin = child.stdin.take().unwrap();

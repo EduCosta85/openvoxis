@@ -84,17 +84,25 @@ def verify(binary, db, env, compact):
     def read(key):
         with closing(sqlite3.connect(db)) as conn:
             row=conn.execute("SELECT value FROM extras WHERE id=? AND key=?",(KEY,key)).fetchone()
-        return json.loads(row[0]) if row else None
+        return json.loads(row[0]) if row and key!="waiting" else row
 
     def ready():
-        return read("probe") is not None and disconnected.is_set()
+        result=read("probe")
+        if result and result.get("error"):
+            raise RuntimeError(f"Native webview failure {result}, disconnected={disconnected.is_set()}")
+        return result is not None and disconnected.is_set()
 
     with ThreadingHTTPServer(("127.0.0.1",0),Fixture) as server:
         thread=threading.Thread(target=server.serve_forever,daemon=True)
         thread.start()
         try:
             config=dict(env,OPENVOXIS_OLLAMA_PORT=str(server.server_port),OPENVOXIS_PYTHON=sys.executable)
-            launch(binary,db,config,ready)
+            try:
+                launch(binary,db,config,ready)
+            except RuntimeError:
+                print("Fixture contacted",bool(read("waiting")), "worker disconnected",disconnected.is_set(),
+                      "playback",read("probe"),flush=True)
+                raise
         finally:
             server.shutdown()
             thread.join()

@@ -80,10 +80,12 @@ impl Job {
             .stderr(Stdio::piped())
             .spawn()
             .map_err(|e| e.to_string())?;
+        let _group = guard(&mut child)?;
         let stderr = drain(child.stderr.take().unwrap());
         self.collect(child, stderr, role)
     }
     pub fn conversion(&self, mut child: Child) -> Result<Output, String> {
+        let _group = guard(&mut child)?;
         let stderr = drain(child.stderr.take().unwrap());
         self.collect(child, stderr, "import")
     }
@@ -355,4 +357,53 @@ fn shutdown_reaps_active_jobs_and_refuses_new_work() {
     wait_for_shutdown();
     assert!(PENDING.lock().unwrap().is_empty());
     assert_eq!(worker.join().unwrap().unwrap_err(), "Cancelled");
+}
+
+// A Windows virtual environment can launch a second python.exe. Retaining a
+// job handle for the lifetime of each request keeps cancellation scoped to
+// that worker and its descendants, including when the desktop process exits.
+#[cfg(windows)]
+pub type ProcessGroup = std::os::windows::io::OwnedHandle;
+#[cfg(not(windows))]
+pub type ProcessGroup = ();
+
+#[cfg(not(windows))]
+pub fn guard(_: &mut Child) -> Result<ProcessGroup, String> {
+    Ok(())
+}
+
+#[cfg(windows)]
+pub fn guard(child: &mut Child) -> Result<ProcessGroup, String> {
+    use std::os::windows::io::{AsRawHandle, FromRawHandle, OwnedHandle};
+    use windows_sys::Win32::System::JobObjects::*;
+    let create = || -> std::io::Result<OwnedHandle> {
+        // SAFETY: null pointers select defaults. The handle is uniquely owned.
+        let handle = unsafe { CreateJobObjectW(std::ptr::null(), std::ptr::null()) };
+        if handle.is_null() {
+            return Err(std::io::Error::last_os_error());
+        }
+        let job = unsafe { OwnedHandle::from_raw_handle(handle) };
+        let mut limits = JOBOBJECT_EXTENDED_LIMIT_INFORMATION::default();
+        limits.BasicLimitInformation.LimitFlags = JOB_OBJECT_LIMIT_KILL_ON_JOB_CLOSE;
+        // SAFETY: both handles remain live through the calls, and the size
+        // and class describe the initialized limits structure.
+        unsafe {
+            if SetInformationJobObject(
+                job.as_raw_handle(),
+                JobObjectExtendedLimitInformation,
+                std::ptr::from_ref(&limits).cast(),
+                std::mem::size_of_val(&limits) as u32,
+            ) == 0
+                || AssignProcessToJobObject(job.as_raw_handle(), child.as_raw_handle()) == 0
+            {
+                return Err(std::io::Error::last_os_error());
+            }
+        }
+        Ok(job)
+    };
+    create().map_err(|error| {
+        let _ = child.kill();
+        let _ = child.wait();
+        format!("Could not manage worker process: {error}")
+    })
 }
