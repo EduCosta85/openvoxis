@@ -71,3 +71,23 @@ class ExplicitEvidence(unittest.TestCase):
         self.assertEqual(scores["all/live"]["matched"],6)
         self.assertEqual(scores["all/combined"]["matched"],24)
         self.assertEqual(scores["Portuguese/combined"]["recall"],1)
+
+    def test_crossed_evidence_and_channel_as_owner(self):
+        task = "vou enviar o orçamento amanhã de manhã."
+        question = "Quem confirma a entrega na sexta-feira?"
+        data = dict(model="test", language="Portuguese",
+                    transcript=f"[00:00] system: {task}\n[00:05] system: {question}")
+        wrong = [dict(kind="question", text=task, quote=question, owner="system"),
+                 dict(kind="task", text=question, quote=question, owner="system"),
+                 dict(kind="task", text=task, quote=task, owner="system"),
+                 dict(kind="topic", text="Entrega", quote="system: "+question)]
+        result = respond(data, lambda *_: {"items":wrong})
+        self.assertCountEqual([(i["text"], i["kind"], i["owner"], i["quote"]) for i in result["items"]],
+                              [(task,"task","","system: "+task), (question,"question","","system: "+question)])
+
+    def test_owner_requires_a_named_person_in_the_evidence(self):
+        from workers.assistant.local import verified
+        for name, expected in [("Ana","Ana"), ("mic",""), ("voice-a8920",""), ("Absent",""), ("An","")]:
+            item = dict(kind="task",text="Review",quote="I will review the plan.",owner=name)
+            source = "Ana" if name in ("Absent","An") else name
+            self.assertEqual(list(verified([item], f"[00:20] {source}: "+item["quote"]))[0]["owner"], expected)

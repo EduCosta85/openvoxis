@@ -81,26 +81,38 @@ def complete_explicit(items, part):
 
 
 def verified(items, transcript):
-    seen = set()
+    seen, cited = set(), set()
+    lines = transcript.splitlines()
     for item in items:
         if not isinstance(item, dict):
             continue
-        kind, text, quote = (str(item.get(k, "")).strip() for k in ("kind", "text", "quote"))
+        kind, text, quote, owner = (str(item.get(k) or "").strip() for k in ("kind", "text", "quote", "owner"))
         if kind not in {"topic", "decision", "task", "question", "clarification"}:
             continue
-        if not text or not quote or quote not in transcript or text.casefold() in seen:
+        if not text or not quote or quote not in transcript or not re.search(r"\w", quote):
             continue
-        if kind == "topic":
+        matches = [line for line in lines if quote in line]
+        if not matches:
+            continue
+        # Never pair a verbatim suggestion from one turn with another turn's quote.
+        if text in transcript and not any(text in line for line in matches):
+            continue
+        line = matches[0]
+        turn = re.fullmatch(r"\[\d+:\d+\]\s+([^:\n]{1,64}:\s+([^.!?\n]{5,220}[.!?]?))\s*", line)
+        if turn and len(matches) == 1 and quote in (line, turn[1], turn[2]):
+            literal = explicit_kind(turn[2])
+            if literal != "topic":
+                kind, quote, text = literal, turn[1], turn[2].strip()
+        elif kind == "topic":
             kind = explicit_kind(quote)
-        if kind == "question":
-            # Use the same literal excerpt for live and final passes.
-            for line in transcript.splitlines():
-                turn = re.fullmatch(r"\[\d+:\d+\]\s+([^:]{1,64}:\s+(.+\?))", line.strip())
-                if turn and quote in (line.strip(), turn[1], turn[2]):
-                    quote = turn[1]
-                    break
+        if kind != "task" or not owner or not re.search(r"(?<!\w)" + re.escape(owner) + r"(?!\w)", line) or re.fullmatch(
+                r"(?:system|mic|microphone|sistema|microfone|voice-[a-f0-9-]+|speaker[ _-]*\d+)", owner, re.I):
+            owner = ""
+        if text.casefold() in seen or (kind, quote.casefold()) in cited:
+            continue
         seen.add(text.casefold())
-        yield {"kind": kind, "text": text, "quote": quote, "owner": str(item.get("owner") or "")}
+        cited.add((kind, quote.casefold()))
+        yield {"kind": kind, "text": text, "quote": quote, "owner": owner}
 
 
 def windows(text,limit=12000):
