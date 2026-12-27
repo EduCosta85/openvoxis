@@ -23,16 +23,16 @@ KEY = "91d993ce-571b-4383-813a-c408112e1737"
 def build(root, identifier):
     frontend = root / "frontend"
     shutil.copytree("apps/desktop/dist", frontend)
-    shutil.copyfile("tests/native_playback.js", frontend / "probe.js")
-    index = frontend / "index.html"
-    index.write_text(index.read_text(encoding="utf8").replace(
-        "</body>", '<script type="module" src="/probe.js"></script></body>'), encoding="utf8")
+    entry, = (frontend / "assets").glob("index-*.js")
+    driver = Path("tests/native_playback.js").read_text(encoding="utf8")
+    with entry.open("a", encoding="utf8") as script:
+        script.write("\n;(()=>{\n"+driver+"\n})();\n")
     config = root / "test.json"
     config.write_text(json.dumps({"identifier": identifier,
         "build": {"frontendDist": str(frontend), "beforeBuildCommand": ""}}), encoding="utf8")
     subprocess.run([shutil.which("pnpm"), "--filter", "@openvoxis/desktop", "tauri", "build",
-                    "--debug", "--no-bundle", "--config", str(config)], check=True)
-    return Path("target/debug/openvoxis" + (".exe" if sys.platform == "win32" else "")).resolve()
+                    "--no-bundle", "--config", str(config)], check=True)
+    return Path("target/release/openvoxis" + (".exe" if sys.platform == "win32" else "")).resolve()
 
 
 def make_tracks(folder, compact):
@@ -84,7 +84,7 @@ def verify(binary, db, env, compact):
     def read(key):
         with closing(sqlite3.connect(db)) as conn:
             row=conn.execute("SELECT value FROM extras WHERE id=? AND key=?",(KEY,key)).fetchone()
-        return json.loads(row[0]) if row and key!="waiting" else row
+        return json.loads(row[0]) if row and key=="probe" else row
 
     def ready():
         result=read("probe")
@@ -101,7 +101,7 @@ def verify(binary, db, env, compact):
                 launch(binary,db,config,ready)
             except RuntimeError:
                 print("Fixture contacted",bool(read("waiting")), "worker disconnected",disconnected.is_set(),
-                      "playback",read("probe"),flush=True)
+                      "playback",read("probe"),"stage",read("stage"),flush=True)
                 raise
         finally:
             server.shutdown()
@@ -123,9 +123,8 @@ def main():
         if db.parent.exists():
             raise RuntimeError("Expected an unused profile")
         env=dict(os.environ)
-        if sys.platform=="win32":
-            env["WEBVIEW2_ADDITIONAL_BROWSER_ARGUMENTS"]="--autoplay-policy=no-user-gesture-required"
         launch(binary,db,env)
+        print("Isolated profile ready", flush=True)
         verify(binary,db,env,False)
         # Leave the webview cache in place. Only retire our synthetic meeting.
         with closing(sqlite3.connect(db)) as conn, conn:

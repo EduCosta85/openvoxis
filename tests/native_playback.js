@@ -14,18 +14,23 @@ async function until(test, message){
 
 async function run(){
   await until(()=>document.body.innerText.includes("OV synthetic QA"),"Fixture missing");
+  await extra("stage","loaded");
   const rows=document.querySelectorAll("article + details");
   if(rows.length!==1)throw Error("Unexpected session count");
   const panel=rows[0];
   await until(async()=>await extra("waiting")==="yes","Review did not reach the fixture");
   const stop=()=>[...document.querySelectorAll("button")].find(b=>["Stop review","Interromper revisão"].includes(b.textContent));
   if(!stop()||stop().disabled)throw Error("No active review to cancel");
+  await extra("stage","cancelling");
   stop().click();
   await until(()=>!stop(),"Review still running after cancellation");
+  await extra("stage","opening media");
   panel.querySelector("summary").click();
   const audio=()=>[...panel.querySelectorAll(".track audio")];
   await until(()=>audio().length===2&&audio().every(p=>Number.isFinite(p.duration)),"Audio metadata unavailable");
   const [short,long]=audio();
+  short.muted=long.muted=true;
+  await extra("stage","metadata ready");
   const play=()=>panel.querySelector(".transport button").click();
   const position=()=>audio().map(p=>p.currentTime);
   play();
