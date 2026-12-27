@@ -11,7 +11,7 @@ export function Metrics({pt}:{pt:boolean}){
    async function sample(){
      try{
        const reading=await invoke<Sample>("resources");
-       if(!done)setSamples(old=>[...old.slice(-59),reading]);
+       if(!done){setError("");setSamples(old=>[...old.slice(-59),reading])}
      }catch(e){setError(String(e))}
      if(!done)timer=setTimeout(sample,2500);
    }
@@ -19,7 +19,7 @@ export function Metrics({pt}:{pt:boolean}){
    return ()=>{done=true;clearTimeout(timer)}
  },[]);
  const latest=samples.at(-1);
- const roles:Record<string,string>=pt?{import:"Importação",desktop:"Aplicativo",live:"Ao vivo",final:"Transcrição final",assistant:"Assistente",other:"Outros"}:{import:"Import",desktop:"Desktop",live:"Live",final:"Final transcription",assistant:"Assistant",other:"Other"};
+ const roles:Record<string,string>=pt?{setup:"Instalação",import:"Importação",desktop:"Aplicativo",live:"Ao vivo",final:"Transcrição final",assistant:"Assistente",other:"Outros"}:{setup:"Setup",import:"Import",desktop:"Desktop",live:"Live",final:"Final transcription",assistant:"Assistant",other:"Other"};
  const seconds=(n:number|null)=>n===null?"—":n.toFixed(2)+" s";
  if(!latest||error)return <p>{error||"…"}</p>;
  return <div className="filters">

@@ -374,12 +374,14 @@ fn automatic_snapshots_discard_only_exact_repeats_and_clean_up() {
 
 #[tauri::command]
 pub async fn describe_frame(
+    key: Option<String>,
     app: tauri::AppHandle,
     id: String,
     expected: String,
     model: String,
     pt: bool,
 ) -> Result<(), String> {
+    let job = jobs::Job::register(key.as_deref())?;
     let key = uuid::Uuid::parse_str(&id)
         .map_err(|e| e.to_string())?
         .to_string();
@@ -387,20 +389,23 @@ pub async fn describe_frame(
     let python = models::python(state.3.parent().ok_or("Missing data directory")?)?;
     let path = stored_image(&state, &key, &expected)?;
     let image = path.clone();
+
     let output = tauri::async_runtime::spawn_blocking(move || {
-        let temp = png_copy(&image)?;
-        std::process::Command::new(python)
-            .args([
-                "-I",
-                "-X",
-                "utf8",
-                "-c",
-                include_str!("../../../../workers/assistant/figure.py"),
-                &model,
-                if pt { "pt" } else { "en" },
-            ])
-            .arg(temp.0.as_ref().unwrap_or(&image))
-            .output()
+        let temp = png_copy(&image).map_err(|e| e.to_string())?;
+        job.run(
+            std::process::Command::new(python)
+                .args([
+                    "-I",
+                    "-X",
+                    "utf8",
+                    "-c",
+                    include_str!("../../../../workers/assistant/figure.py"),
+                    &model,
+                    if pt { "pt" } else { "en" },
+                ])
+                .arg(temp.0.as_ref().unwrap_or(&image)),
+            "assistant",
+        )
     })
     .await
     .map_err(|e| e.to_string())?

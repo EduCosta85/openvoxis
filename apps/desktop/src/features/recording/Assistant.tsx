@@ -1,3 +1,4 @@
+import {ContextCards,type ContextCard} from "./ContextCards";
 import {agendaCards,remainingMinutes} from "./agenda";
 import {timestamp} from "./timeline";
 import {collect,pendingSpeech,type Batch} from "./collection";
@@ -7,7 +8,7 @@ import {useEffect,useState,useRef} from "react";
 import {reconcile,type Item} from "./reconcile";
 type Reply={source?:string;question:string;answer:string;quote:string;model:string};
 type Result={consulted?:string[];failed?:string[];counts?:Record<string,number>;items:Item[];title:string;tags:string[];answers:Reply[]};
-type Saved={minutes?:number;covered?:string[];background?:boolean;proposal?:Result;reviewModel?:string;items:Item[];chat:Reply[];agenda:string;glossary:string};
+type Saved={cards?:ContextCard[];minutes?:number;covered?:string[];background?:boolean;proposal?:Result;reviewModel?:string;items:Item[];chat:Reply[];agenda:string;glossary:string};
 const initial:Saved={items:[],chat:[],agenda:"",glossary:""};
 
 export function Assistant({id,pt,transcript,notes,suggest,finish,jump,elapsed,turns,backlogged}:{backlogged?:boolean;turns?:{id:string;line:string}[];elapsed?:number;jump?:(at:number)=>void;finish?:(problem?:string)=>void;id:string;pt:boolean;transcript:string;notes:string;suggest?:(title:string,tags:string)=>void}){
@@ -117,7 +118,9 @@ export function Assistant({id,pt,transcript,notes,suggest,finish,jump,elapsed,tu
        .map((f:{at:number;text:string;description?:string})=>[f.at,f.text,f.description||""]);
      const sources=q&&history?await invoke<[string,string][]>("references",{id,question:q}):[];
      if(job.current!==key){if(active.current===session)finish?.();return;}
-     const response=await invoke<Result>("assistant",{updates:progress(key),request:{job:key,model,git:!!q&&git,mcp:!!q&&mcp,categories:q?categories:[],collectDocuments:!q&&context,sources:q?[...sources,...docs]:context?[...sections,...docs]:[],recent:q?data.chat.slice(-4):[],question:q,transcript:delta?.text??transcript,notes,screens,items:q?data.items.filter(item=>!item.hidden&&!item.superseded):[],language:pt?"Portuguese":"English",agenda:data.agenda,glossary:data.glossary}});
+     const temporary=q?[...sources,...docs]:context?[...sections,...docs]:[];
+     const unique=temporary.filter(([,body])=>!data.cards?.some(card=>card.body===body));
+     const response=await invoke<Result>("assistant",{updates:progress(key),request:{job:key,model,git:!!q&&git,mcp:!!q&&mcp,categories:q?categories:[],collectDocuments:!q&&context,sources:unique,cards:(data.cards||[]).filter(c=>!c.dismissed&&(!q||!c.collectionOnly)),recent:q?data.chat.slice(-4):[],question:q,transcript:delta?.text??transcript,notes,screens,items:q?data.items.filter(item=>!item.hidden&&!item.superseded):[],language:pt?"Portuguese":"English",agenda:data.agenda,glossary:data.glossary}});
      if(active.current!==session)return;
      if(job.current!==key){finish?.();return;}
      if(q){
@@ -229,6 +232,7 @@ export function Assistant({id,pt,transcript,notes,suggest,finish,jump,elapsed,tu
       <summary>{label("Assuntos tratados","Covered topics")} · {cards.length-left.length}/{cards.length}</summary>
       {cards.map(card=><label key={card}><input type="checkbox" checked={!left.includes(card)} onChange={e=>void save({...data,covered:cards.filter(c=>c===card?e.target.checked:!left.includes(c))})}/>{card}</label>)}
     </details>}
+    <ContextCards key={id} pt={pt} cards={data.cards||[]} change={cards=>void save({...data,cards})}/>
     <details ref={contextPanel} onToggle={e=>{if(e.currentTarget.open)void invoke<Record<string,boolean>>("configured_sources").then(setAvailable).catch(e=>setError(String(e)))}}>
       <summary>{label("Preparar contexto pela pauta","Prepare context from the agenda")}</summary>
       <p>{label("Envie apenas a consulta digitada ou os tópicos marcados à fonte escolhida. Revise os trechos antes de adicioná-los.","Send only the typed query or checked topics to the selected source. Review excerpts before adding them.")}</p>
@@ -253,6 +257,9 @@ export function Assistant({id,pt,transcript,notes,suggest,finish,jump,elapsed,tu
           else setDocs([...docs,[name,body]]);
           setContext(false);
         }}>{source==="sections"?label("Disponibilizar somente para coleta","Make available only for collection"):label("Adicionar ao chat e disponibilizar para coleta","Add to chat and make available for collection")}</button>
+        <button type="button" disabled={(data.cards?.length||0)>=12||data.cards?.some(c=>c.body===body)} onClick={()=>{
+          void save({...data,cards:[...(data.cards||[]),{title:name.slice(0,200),body:body.slice(0,2400),collectionOnly:source==="sections"}]});
+        }}>{source==="sections"?label("Salvar nesta reunião só para coleta","Save for collection only in this meeting"):label("Salvar nesta reunião para coleta e conversa","Save for collection and chat in this meeting")}</button>
         <button onClick={()=>setHits(hits.filter((_,j)=>j!==i))}>{label("Dispensar cartão","Dismiss card")}</button>
       </details>)}
     </details>

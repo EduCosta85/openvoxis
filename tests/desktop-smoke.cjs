@@ -59,6 +59,13 @@ w.__TAURI_INTERNALS__={convertFileSrc:path=>"file://"+path,transformCallback:()=
     if(a.id){assert.equal(a.id,speaker);speakerName=a.name}
     return [[speaker,speakerName]];
   case "queue_state":return queued&&row?.status==="completed"?[[row.id,0]]:[];
+  case "describe_frame":
+    activeKey=a.key;assert.ok(activeKey);
+    return new Promise((_,reject)=>{cancel=reject});
+  case "configure_model":
+    assert.equal(a.size,"base");assert.ok(a.key);
+    activeKey=a.key;
+    return new Promise((_,reject)=>{cancel=reject});
   case "import_files":
     activeKey=a.key;
     a.updates.onmessage({index:2,total:3,file:"test.mp4"});
@@ -97,8 +104,10 @@ w.__TAURI_INTERNALS__={convertFileSrc:path=>"file://"+path,transformCallback:()=
     }
     if(!a.request.transcript)return [];
     if(!calls.length){
+      assert.equal(a.request.cards[0].body,"Milestone dates");
+      assert.equal(a.request.cards[1].collectionOnly,true);
       assert.equal(a.request.collectDocuments,true);
-      assert.equal(a.request.sources[0][1],"Synthetic excerpt");
+      assert.equal(a.request.sources.length,0);
     }
     calls.push(a.request.transcript);
     if(calls.length===2)throw "Synthetic unavailable";
@@ -134,6 +143,11 @@ async function run(){
  }
  if(!queued){
    await click(find("summary","Local diagnostics"));
+   await click(find("summary","Transcription model"));
+   await click(find("button","Download, validate and use"));
+   await click(find("button","Cancel setup"));
+   assert.equal(find("button","Cancel setup"),undefined);
+   assert.equal(find("button","Download, validate and use").disabled,false);
    await click(find("summary","Import Recorder settings"));
    const file=doc.querySelector('input[aria-label="Recorder config.json"]');
    const settings=JSON.stringify({no_speech_threshold:0.43,whisper_language:"pt",llm_api_key:"synthetic-private",keep_audio:false});
@@ -177,6 +191,10 @@ async function run(){
  await click(find("label","Microphone").querySelector("input"));
  await click(find("summary","Prepare meeting"));
  await input(find("label","Agenda,").querySelector("textarea"),"First\nSecond");
+ await click(find("summary","Meeting cards"));
+ await input(find("label","Card title").querySelector("input"),"Planning");
+ await input(find("label","Card content").querySelector("textarea"),"Milestone dates");
+ await click(find("button","Add meeting card"));
  if(!queued)await input(find("label","Local model").querySelector("input"),"local-test");
  const retention=find("label","Review audio after transcription").querySelector("select");
  assert.equal(retention.value,"30");
@@ -200,6 +218,11 @@ async function run(){
    for(const box of panel.querySelectorAll('input[type="checkbox"]'))await click(box);
    await click(find("button","Look up checked topics"));
    await click(find("button","Make available only for collection"));
+   await click(find("button","Save for collection only in this meeting"));
+   assert.equal(JSON.parse(extras.assistant).cards[1].collectionOnly,true);
+   await click(find("button","Dismiss meeting card"));
+   assert.equal(JSON.parse(extras.assistant).cards[0].dismissed,true);
+   await click(find("button","Restore meeting card"));
    await click(find("button","Dismiss card"));
    assert.equal(find("button","Dismiss card"),undefined);
    assert.ok(find("button","Remove from collection"));
@@ -224,6 +247,11 @@ async function run(){
    await click(find("button","Retry text recognition"));
    assert.ok(doc.body.textContent.includes("Recovered slide"));
    assert.equal(find("button","Retry text recognition"),undefined);
+   await input(find("label","Local Ollama vision model").querySelector("input"),"fixture");
+   await click(find("button","Describe this image locally"));
+   await click(find("button","Cancel description"));
+   assert.equal(find("button","Cancel description"),undefined);
+   assert.ok(doc.body.textContent.includes("Recovered slide"));
    await click(find("button","List visible windows"));
    const select=doc.querySelector('select[aria-label="Window"]');
    select.value="12/3";select.dispatchEvent(new w.Event("change",{bubbles:true}));await wait();
@@ -277,6 +305,7 @@ async function run(){
  assert.equal(speakerName,"Renamed");
  await click(find("button","Copy block"));assert.match(copied,/Renamed: Hello/);assert.match(copied,/Hello\n.*Welcome/);
  await click(find("summary","Assistant and chat"));
+ assert.match(doc.body.textContent,/Milestone dates/);
  await click(find("label","Open report").querySelector("input"));
  await click(find("button","Export HTML"));
  assert.equal(reported.open,true);assert.match(reported.content,/\[x\] First/);

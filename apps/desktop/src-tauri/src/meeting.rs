@@ -330,6 +330,24 @@ pub fn prepare(plan: &serde_json::Value, automatic: bool) -> serde_json::Value {
         "minutes":plan["minutes"].as_u64().unwrap_or(0).min(1440),
         "items":[],"chat":[],"covered":[]
     });
+    let mut cards = Vec::new();
+    for card in plan["cards"].as_array().into_iter().flatten().take(12) {
+        let field = |key: &str, limit| {
+            card[key]
+                .as_str()
+                .unwrap_or_default()
+                .trim()
+                .chars()
+                .take(limit)
+                .collect::<String>()
+        };
+        let title = field("title", 200);
+        let body = field("body", 2400);
+        if !title.is_empty() && !body.is_empty() {
+            cards.push(serde_json::json!({"title":title,"body":body,"collectionOnly":card["collectionOnly"]!=false}));
+        }
+    }
+    saved["cards"] = serde_json::Value::Array(cards);
     let model = text("model", 256);
     if automatic
         && plan["automatic"] == true
@@ -352,4 +370,16 @@ fn plan_requires_consent_and_preserves_manual_mode() {
     assert_eq!(prepare(&plan, false)["agenda"], "Dates");
     plan["model"] = "remote:cloud".into();
     assert!(prepare(&plan, true)["reviewModel"].is_null());
+}
+
+#[test]
+fn bounded_meeting_cards_do_not_activate_review() {
+    let card = serde_json::json!({"title":" Scope ","body":"é".repeat(3000),"unknown":true});
+    let saved = prepare(&serde_json::json!({"cards":vec![card;15]}), false);
+    assert_eq!(saved["cards"].as_array().unwrap().len(), 12);
+    let first = &saved["cards"][0];
+    assert_eq!(first["body"].as_str().unwrap().chars().count(), 2400);
+    assert_eq!(first["title"], "Scope");
+    assert_eq!(first["collectionOnly"], true);
+    assert!(first.get("unknown").is_none() && saved.get("reviewModel").is_none());
 }

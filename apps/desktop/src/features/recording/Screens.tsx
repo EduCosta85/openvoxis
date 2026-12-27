@@ -10,7 +10,20 @@ export function Screens({id,at,pt,jump,live,onFrames}:{onFrames?:(frames:Frame[]
  const [error,setError]=useState("");
  const [margins,setMargins]=useState([0,0,0,0]);
  const [autoVision,setAutoVision]=useState(false);
- const describing=useRef(false);
+ const describing=useRef("");
+ const [visionKey,setVisionKey]=useState("");
+ function stopVision(){
+   const key=describing.current;
+   if(key)void invoke("cancel_assistant",{key}).catch(e=>setError(String(e)));
+ }
+ useEffect(()=>()=>{const key=describing.current;if(key)void invoke("cancel_assistant",{key}).catch(()=>{})},[id]);
+ async function describeFrame(expected:string){
+   if(describing.current)return;
+   const key=crypto.randomUUID();
+   describing.current=key;setVisionKey(key);
+   try{await invoke("describe_frame",{id,expected,model:vision.trim(),pt,key})}
+   finally{describing.current="";setVisionKey("")}
+ }
  const [visionState,setVisionState]=useState("");
  const [vision,setVision]=useState(localStorage.getItem("vision-model")||"");
  async function retryOcr(expected:string){
@@ -25,7 +38,7 @@ export function Screens({id,at,pt,jump,live,onFrames}:{onFrames?:(frames:Frame[]
    setBusy(true);setError("");
    try{
      localStorage.setItem("vision-model",vision);
-     await invoke("describe_frame",{id,expected,model:vision.trim(),pt});
+     await describeFrame(expected);
      await refresh();
    }catch(e){setError(String(e))}
    finally{setBusy(false)}
@@ -71,13 +84,13 @@ export function Screens({id,at,pt,jump,live,onFrames}:{onFrames?:(frames:Frame[]
        if(stopped)return;
        const frames=await refresh();
        if(!stopped&&!autoFailed&&autoVision&&vision.trim()&&expected&&!describing.current&&figureCandidate(frames.find(f=>f.path===expected))){
-         describing.current=true;
+
          setVisionState(label("Descrevendo figura localmente","Describing figure locally"));
-         void invoke("describe_frame",{id,expected,model:vision.trim(),pt}).then(async()=>{
+         void describeFrame(expected).then(async()=>{
            if(!stopped){await refresh();setVisionState("")}
          }).catch(e=>{
            if(!stopped){setVisionState(String(e));autoFailed=true}
-         }).finally(()=>{describing.current=false});
+         });
        }
        if(!stopped)timer=setTimeout(sample,5000);
      }catch(e){
@@ -86,7 +99,7 @@ export function Screens({id,at,pt,jump,live,onFrames}:{onFrames?:(frames:Frame[]
    }
    void sample();
    return ()=>{
-     stopped=true;clearTimeout(timer);
+     stopped=true;clearTimeout(timer);stopVision();
      if(teamsOnly)void invoke("share_event",{id,name:""}).then(refresh).catch(()=>{});
    };
  },[id,watch,selected,live,teamsOnly,autoRegion,similar,heic,margins,autoVision,vision]);
@@ -149,6 +162,7 @@ export function Screens({id,at,pt,jump,live,onFrames}:{onFrames?:(frames:Frame[]
      {clear?pt?"Confirmar e manter o texto":"Confirm and keep text":pt?"Apagar imagens":"Remove images"}
     </button>}
    </fieldset>
+   {visionKey&&<button onClick={stopVision}>{label("Cancelar descrição","Cancel description")}</button>}
    <p role="status">{busy?label("Processando imagem e texto…","Processing image and text…"):watch?visionState:""}</p>
    {!watch&&images.some(f=>f.path)&&<label>{label("Modelo visual local do Ollama","Local Ollama vision model")}
      <input value={vision} onChange={e=>setVision(e.target.value)}/></label>}
@@ -156,7 +170,7 @@ export function Screens({id,at,pt,jump,live,onFrames}:{onFrames?:(frames:Frame[]
      <ScreenCard id={id} frame={frame} pt={pt} jump={jump}/>
      {frame.path&&frame.error&&!frame.text&&<button disabled={busy||watch} onClick={()=>retryOcr(frame.path!)}>
        {label("Tentar ler o texto novamente","Retry text recognition")}</button>}
-     {frame.path&&<button disabled={busy||watch||!vision.trim()} onClick={()=>describe(frame.path!)}>
+     {frame.path&&<button disabled={busy||watch||!!visionKey||!vision.trim()} onClick={()=>describe(frame.path!)}>
        {label("Descrever esta imagem localmente","Describe this image locally")}</button>}
    </div>)}
  </details></>

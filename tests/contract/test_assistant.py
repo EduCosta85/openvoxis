@@ -66,3 +66,31 @@ class MeetingFields(unittest.TestCase):
         data = dict(model="fake", language="English", transcript="Hello", notes="Secret task")
         result = respond(data, lambda *_: {"items":[{"kind":"task","text":"Go","quote":"Secret task"}]})
         self.assertEqual(result["items"], [])
+
+class ContextCards(unittest.TestCase):
+    def test_card_is_citable_in_chat_but_is_not_a_spoken_decision(self):
+        data = dict(model="fixture", language="English", transcript="Good morning",
+                    cards=[dict(title="Plan",body="Release in March",collectionOnly=False),
+                           dict(title="Section",body="Closed terminology",collectionOnly=True),
+                           dict(title="Retired",body="Withdrawn",dismissed=True,collectionOnly=False)])
+        def collect(model, prompt):
+            self.assertIn("Closed terminology", prompt)
+            self.assertNotIn("Withdrawn", prompt)
+            return dict(items=[dict(kind="decision",text="March",quote="Release in March")])
+        self.assertFalse(respond(data,collect)["items"])
+        def chat(model, prompt):
+            self.assertNotIn("Closed terminology", prompt)
+            self.assertNotIn("Withdrawn", prompt)
+            return dict(answer="March",quote="Release in March")
+        answer=respond(dict(data,question="When is the release?"),chat)["answers"][0]
+        self.assertEqual(answer["source"],"Card · Plan")
+
+    def test_card_ranking_is_bounded_and_private_by_default(self):
+        from workers.assistant.local import card_context
+        cards=[dict(title="Notes",body=str(i),collectionOnly=False) for i in range(6)]
+        cards += [dict(title="Priority",body="budget",collectionOnly=False),
+                  dict(title="Private",body="budget budget")]
+        ranked=card_context({"cards":cards},"budget",True)
+        self.assertEqual(len(ranked),3)
+        self.assertEqual(ranked[0],("Card · Priority","budget"))
+        self.assertNotIn("Card · Private",dict(ranked))

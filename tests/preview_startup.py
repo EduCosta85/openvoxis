@@ -1,4 +1,7 @@
 """Exercise the packaged binary on a disposable GitHub-hosted desktop runner only."""
+import json
+import threading
+from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 import os
 from pathlib import Path
 import sqlite3
@@ -23,13 +26,21 @@ def prepare(root):
     return bundle / "Contents/MacOS/openvoxis"
 
 
-def launch(executable, db):
-    process = subprocess.Popen([str(executable)], cwd=executable.parent)
+def launch(executable, db, env=None, ready=None):
+    process = subprocess.Popen([str(executable)], cwd=executable.parent, env=env)
     try:
         deadline = time.monotonic() + 45
         while time.monotonic() < deadline and not db.is_file() and process.poll() is None:
             time.sleep(0.25)
-        time.sleep(5)
+        if ready is None:
+            time.sleep(5)
+        else:
+            while time.monotonic() < deadline and process.poll() is None:
+                if ready():
+                    break
+                time.sleep(0.25)
+            else:
+                raise RuntimeError("Packaged background review did not advance")
         if process.poll() is not None or not db.is_file():
             raise RuntimeError(f"Application startup failed, exit={process.poll()}")
     finally:
@@ -40,6 +51,74 @@ def launch(executable, db):
             except subprocess.TimeoutExpired:
                 process.kill()
                 process.wait()
+
+
+def check_review(binary, db, env):
+    """Exercise the installed UI, IPC, Python worker and restart path with a local fixture."""
+    request_seen = threading.Event()
+    allow_answer = threading.Event()
+    attempts = []
+    key = str(uuid.uuid4())
+    text = "I will send the agenda."
+    plan = dict(agenda="Demo", glossary="", items=[], chat=[], background=True,
+                reviewModel="fixture", cards=[
+                    dict(title="Note", body="Retained context", collectionOnly=True),
+                    dict(title="Other", body="Retired context", collectionOnly=False, dismissed=True)])
+    with closing(sqlite3.connect(db)) as conn, conn:
+        conn.execute("INSERT INTO demos(id,started,state) VALUES(?,1,'completed')", (key,))
+        conn.execute("INSERT INTO details(id,transcript) VALUES(?,?)", (key, "[00:00] mic: "+text))
+        conn.execute("INSERT INTO extras VALUES(?,'assistant',?)", (key, json.dumps(plan)))
+
+    def saved():
+        with closing(sqlite3.connect(db)) as conn:
+            row = conn.execute("SELECT value FROM extras WHERE id=? AND key='assistant'", (key,)).fetchone()
+        return json.loads(row[0])
+
+    class Service(BaseHTTPRequestHandler):
+        def do_POST(self):
+            request = json.loads(self.rfile.read(int(self.headers["Content-Length"])))
+            if self.path == "/api/show":
+                result = {"capabilities":["completion"]}
+            elif self.path == "/api/generate":
+                prompt = request["prompt"]
+                attempts.append(text in prompt and "Retained context" in prompt and "Retired context" not in prompt)
+                request_seen.set()
+                if not allow_answer.is_set():
+                    self.send_error(503)
+                    return
+                result = {"response":json.dumps({"items":[dict(kind="task", owner="mic", text=text, quote=text)]})}
+            else:
+                self.send_error(404)
+                return
+            payload = json.dumps(result).encode()
+            self.send_response(200)
+            self.send_header("Content-Length", str(len(payload)))
+            self.end_headers()
+            self.wfile.write(payload)
+
+        def log_message(self, *args):
+            pass
+
+    with ThreadingHTTPServer(("127.0.0.1",0),Service) as server:
+        thread = threading.Thread(target=server.serve_forever, daemon=True)
+        thread.start()
+        config = dict(env, OPENVOXIS_OLLAMA_PORT=str(server.server_port), OPENVOXIS_PYTHON=sys.executable)
+        try:
+            launch(binary, db, config, request_seen.is_set)
+            if saved() != plan:
+                raise RuntimeError("An unavailable service changed the saved plan")
+            allow_answer.set()
+            launch(binary, db, config, lambda: not saved().get("reviewModel"))
+        finally:
+            server.shutdown()
+            thread.join()
+    state = saved()
+    items = state["items"]
+    if len(attempts)<2 or not all(attempts) or state.get("background") or state.get("cards") != plan["cards"]:
+        raise RuntimeError("Review context or pending state changed incorrectly")
+    if len(items)!=1 or items[0]["owner"] or items[0]["text"]!=text or items[0]["kind"]!="task":
+        raise RuntimeError("Incorrect task after restart")
+    print("Packaged review recovered with one supported task and active cards only")
 
 
 def main():
@@ -74,6 +153,7 @@ def main():
     with wave.open(str(audio), "rb") as stream:
         if stream.getnframes() != 48000:
             raise RuntimeError("Audio header not repaired")
+    check_review(binary, db, os.environ)
     print("Packaged app started twice and recovered synthetic media without enqueuing it")
 
 

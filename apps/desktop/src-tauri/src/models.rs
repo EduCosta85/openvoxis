@@ -110,11 +110,13 @@ pub async fn configure_model(
     app: tauri::AppHandle,
     size: String,
     live: Option<bool>,
+    key: Option<String>,
 ) -> Result<(), String> {
     if BUSY.swap(true, Ordering::AcqRel) {
         return Err("Installation already running".into());
     }
     let guard = Guard;
+    let job = jobs::Job::register(key.as_deref())?;
     let root = app
         .state::<App>()
         .3
@@ -125,7 +127,7 @@ pub async fn configure_model(
     if size == "runtime" {
         return tauri::async_runtime::spawn_blocking(move || {
             let _guard = guard;
-            install(&root)
+            install(&root, &job)
         })
         .await
         .map_err(|e| e.to_string())?;
@@ -153,9 +155,9 @@ pub async fn configure_model(
         "tiny" | "base" | "small" | "medium" => {
             let python = python(&root)?;
             tauri::async_runtime::spawn_blocking(move||{
-                let output=Command::new(python).args(["-I","-X","utf8","-c",DOWNLOAD,&size])
+                let output=job.run(Command::new(python).args(["-I","-X","utf8","-c",DOWNLOAD,&size])
                     .arg(root.join("whisper")).env("HF_HUB_DISABLE_TELEMETRY","1")
-                    .env("HF_HUB_DISABLE_IMPLICIT_TOKEN","1").output().map_err(|e|e.to_string())?;
+                    .env("HF_HUB_DISABLE_IMPLICIT_TOKEN","1"),"setup")?;
                 if !output.status.success(){return Err("Model download or validation failed. Check network, disk and Python dependencies.".to_string())}
                 String::from_utf8(output.stdout).map_err(|e|e.to_string())?.lines().last()
                   .map(PathBuf::from).ok_or("Missing model directory".to_string())
@@ -195,7 +197,7 @@ fn incomplete_model_does_not_replace_runtime() {
     std::fs::remove_dir_all(dir).unwrap();
 }
 
-fn install(root: &Path) -> Result<(), String> {
+fn install(root: &Path, job: &jobs::Job) -> Result<(), String> {
     let dir = root.join("runtime-v1");
     if dir.is_symlink() {
         return Err("Unexpected runtime link".into());
@@ -217,11 +219,7 @@ fn install(root: &Path) -> Result<(), String> {
         .find(|p| p.is_absolute() && p.is_file())
         .ok_or("Install uv first and restart OpenVoxis")?;
     let run = |cmd: &mut Command, stage: &str| -> Result<(), String> {
-        let output = cmd
-            .current_dir(root)
-            .env_remove("VIRTUAL_ENV")
-            .output()
-            .map_err(|e| e.to_string())?;
+        let output = job.run(cmd.current_dir(root).env_remove("VIRTUAL_ENV"), "setup")?;
         if !output.status.success() {
             return Err(format!(
                 "{stage} failed. Check uv, disk space and connectivity."
@@ -271,7 +269,7 @@ fn install(root: &Path) -> Result<(), String> {
 fn managed_runtime_smoke() {
     let root = std::env::temp_dir().join(uuid::Uuid::new_v4().to_string());
     std::fs::create_dir(&root).unwrap();
-    let result = install(&root);
+    let result = install(&root, &jobs::Job::register(None).unwrap());
     if result.is_ok() {
         assert_eq!(python(&root).unwrap(), executable(&root.join("runtime-v1")));
     }

@@ -10,6 +10,24 @@ use std::{
 };
 
 static PENDING: LazyLock<Mutex<HashMap<String, Arc<AtomicBool>>>> = LazyLock::new(Mutex::default);
+static CLOSING: AtomicBool = AtomicBool::new(false);
+
+pub fn begin_shutdown() {
+    if let Ok(pending) = PENDING.lock() {
+        CLOSING.store(true, Ordering::Release);
+        for flag in pending.values() {
+            flag.store(true, Ordering::Release)
+        }
+    }
+}
+
+pub fn wait_for_shutdown() {
+    let until = Instant::now() + Duration::from_secs(3);
+    while Instant::now() < until && PENDING.lock().is_ok_and(|jobs| !jobs.is_empty()) {
+        std::thread::sleep(Duration::from_millis(25));
+    }
+}
+
 pub struct Job {
     key: String,
     cancelled: Arc<AtomicBool>,
@@ -22,6 +40,9 @@ impl Job {
             .unwrap_or_else(|| uuid::Uuid::new_v4().to_string());
         let cancelled = Arc::new(AtomicBool::new(false));
         let mut pending = PENDING.lock().map_err(|_| "Worker unavailable")?;
+        if CLOSING.load(Ordering::Acquire) {
+            return Err("Application closing".into());
+        }
         if pending.contains_key(&key) {
             return Err("Duplicate request".into());
         }
@@ -43,6 +64,24 @@ impl Job {
     }
     pub fn cancelled(&self) -> bool {
         self.cancelled.load(Ordering::Relaxed)
+    }
+    pub fn run(
+        &self,
+        command: &mut std::process::Command,
+        role: &'static str,
+    ) -> Result<Output, String> {
+        use std::process::Stdio;
+        if self.cancelled() {
+            return Err("Cancelled".into());
+        }
+        let mut child = command
+            .stdin(Stdio::null())
+            .stdout(Stdio::piped())
+            .stderr(Stdio::piped())
+            .spawn()
+            .map_err(|e| e.to_string())?;
+        let stderr = drain(child.stderr.take().unwrap());
+        self.collect(child, stderr, role)
     }
     pub fn conversion(&self, mut child: Child) -> Result<Output, String> {
         let stderr = drain(child.stderr.take().unwrap());
@@ -273,4 +312,47 @@ fn temporary_roles_are_removed_on_exit() {
     assert_eq!(role(u32::MAX), "final");
     drop(task);
     assert_eq!(role(u32::MAX), "other");
+}
+
+#[test]
+fn shutdown_reaps_active_jobs_and_refuses_new_work() {
+    // Run in a separate process so shutdown cannot race unrelated test cases.
+    if std::env::var_os("OV_TEST_EXIT").is_none() {
+        let status = std::process::Command::new(std::env::current_exe().unwrap())
+            .args([
+                "--exact",
+                "jobs::shutdown_reaps_active_jobs_and_refuses_new_work",
+            ])
+            .env("OV_TEST_EXIT", "parent")
+            .status()
+            .unwrap();
+        assert!(status.success());
+        return;
+    }
+    if std::env::var("OV_TEST_EXIT").unwrap() == "child" {
+        std::thread::sleep(Duration::from_secs(15));
+        return;
+    }
+    let job = Job::register(Some("shutdown-test")).unwrap();
+    let (sender, receiver) = std::sync::mpsc::channel();
+    let worker = std::thread::spawn(move || {
+        let child = std::process::Command::new(std::env::current_exe().unwrap())
+            .args([
+                "--exact",
+                "jobs::shutdown_reaps_active_jobs_and_refuses_new_work",
+            ])
+            .env("OV_TEST_EXIT", "child")
+            .stdout(std::process::Stdio::piped())
+            .stderr(std::process::Stdio::piped())
+            .spawn()
+            .unwrap();
+        sender.send(()).unwrap();
+        job.conversion(child)
+    });
+    receiver.recv().unwrap();
+    begin_shutdown();
+    assert!(Job::register(None).is_err());
+    wait_for_shutdown();
+    assert!(PENDING.lock().unwrap().is_empty());
+    assert_eq!(worker.join().unwrap().unwrap_err(), "Cancelled");
 }

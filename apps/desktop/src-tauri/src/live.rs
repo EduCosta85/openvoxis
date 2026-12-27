@@ -6,6 +6,7 @@ use std::sync::Arc;
 #[derive(Default)]
 pub struct Live {
     child: Option<Child>,
+    reapers: Vec<std::thread::JoinHandle<()>>,
     sender: Option<std::sync::mpsc::Sender<()>>,
     timings: Arc<Mutex<std::collections::BTreeMap<String, (Option<f64>, f64, Option<f64>)>>>,
     latest: Arc<Mutex<Vec<(String, String)>>>,
@@ -13,11 +14,22 @@ pub struct Live {
     warning: Arc<Mutex<String>>,
 }
 impl Live {
+    pub fn shutdown(&mut self) {
+        self.sender = None;
+        if let Some(mut child) = self.child.take() {
+            let _ = child.kill();
+            let _ = child.wait();
+        }
+        for reaper in self.reapers.drain(..) {
+            let _ = reaper.join();
+        }
+    }
     pub fn stop(&mut self) {
+        self.reapers.retain(|task| !task.is_finished());
         self.sender = None;
         if let Some(mut child) = self.child.take() {
             drop(child.stdin.take());
-            std::thread::spawn(move || {
+            self.reapers.push(std::thread::spawn(move || {
                 for _ in 0..100 {
                     if matches!(child.try_wait(), Ok(Some(_))) {
                         return;
@@ -26,7 +38,7 @@ impl Live {
                 }
                 let _ = child.kill();
                 let _ = child.wait();
-            });
+            }));
         }
         self.latest = Arc::default();
         self.timings = Arc::default();

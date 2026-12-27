@@ -29,3 +29,9 @@ Adding an excerpt makes it available to chat in the current meeting, except for 
 ## Section index adapter
 
 To integrate a trusted local knowledge service, set OPENVOXIS_SECTIONS_PORT to its local port. Under Prepare context from the agenda, choose Local knowledge sections and review the lookup text. The source indicator checks configuration only. An explicit lookup posts to `http://127.0.0.1:<port>/v1/sections/search`. The service should accept JSON of the form `{"query":"deployment policy","limit":8}` and return `{"sections":[{"title":"Release process","text":"Review the change log."}]}`. No link is required. The client ignores unrelated fields, rejects redirects and reads at most 512001 bytes to enforce a 512000-byte response limit. A local service can forward queries or log them. Use only trusted services.
+
+## Meeting cards
+
+Prepare up to 12 cards before recording or add them in Assistant and chat. A card contains a title and plain text. No link is needed. Save a lookup result explicitly to persist it in the local meeting database. Simply looking up a topic never saves the returned cards. A saved card remains available after closing the window and during background review. Turn on collection only to exclude the card from chat. Knowledge section results always have this restriction.
+
+The local model gets up to three cards per request, ranked by overlap with the question or the current discussion. Collection treats cards as terminology and requires quotes from speech. Chat can cite an eligible card directly. Dismissal excludes a card from future prompts without changing prior suggestions or answers. Restore it or remove it permanently from the meeting. Meeting exports omit the card list, but can include quotes already used in chat.

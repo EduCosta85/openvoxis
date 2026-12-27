@@ -6,16 +6,19 @@ type Props={pt:boolean;disabled:boolean;model?:string;liveModel?:string;refresh:
 export function ModelSettings({pt,disabled,model,liveModel,refresh}:Props){
   const [live,setLive]=useState(false);
   const [size,setSize]=useState("base");
+  const [job,setJob]=useState("");
   const [busy,setBusy]=useState(false);
   const [error,setError]=useState("");
   const label=(a:string,b:string)=>pt?a:b;
   async function configure(choice:string){
+    const key=crypto.randomUUID();
+    setJob(["tiny","base","small","medium","runtime"].includes(choice)?key:"");
     setBusy(true);setError("");
     try{
-      await invoke("configure_model",{size:choice,live});
+      await invoke("configure_model",{size:choice,live,key});
       refresh();
     }catch(e){setError(String(e))}
-    finally{setBusy(false)}
+    finally{setBusy(false);setJob("")}
   }
   return <details>
     <summary>{label("Modelo de transcrição","Transcription model")}</summary>
@@ -40,6 +43,7 @@ export function ModelSettings({pt,disabled,model,liveModel,refresh}:Props){
       </label>
       <button onClick={()=>configure(size)}>{label("Baixar, validar e usar","Download, validate and use")}</button>
     </fieldset>
+    {job&&<button type="button" onClick={()=>invoke("cancel_assistant",{key:job}).catch(e=>setError(String(e)))}>{label("Cancelar instalação","Cancel setup")}</button>}
     {busy&&<p role="status">{label("Configurando modelo…","Setting up model…")}</p>}
     {error&&<p role="alert">{error}</p>}
   </details>

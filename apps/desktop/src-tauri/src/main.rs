@@ -298,9 +298,10 @@ fn main() {
                 let _ = meeting::show_library(handle.clone());
             }
             if let tauri::RunEvent::Exit = event {
+                jobs::begin_shutdown();
                 let app = handle.state::<App>();
                 if let Ok(mut worker) = app.4.lock() {
-                    worker.stop()
+                    worker.shutdown()
                 }
                 let recording = app.2.lock().ok().and_then(|mut guard| guard.take());
                 if let Some((id, mut capture)) = recording {
@@ -315,6 +316,7 @@ fn main() {
                         }
                     }
                 }
+                jobs::wait_for_shutdown();
             }
         });
 }
