@@ -59,7 +59,7 @@ Com o microfone padrão selecionado, ative a redução de eco antes da gravaçã
 
 ## Título e tags
 
-Abra uma reunião transcrita e escolha Sugerir título e tags. Configure um modelo separado do chat, no Ollama ou num servidor local compatível com as rotas /v1/models e /v1/chat/completions. Para autenticação opcional, defina OPENVOXIS_METADATA_PORT e OPENVOXIS_METADATA_KEY no ambiente antes de iniciar. A chave só segue na solicitação à porta correspondente em 127.0.0.1. A listagem de modelos não envia a transcrição. Ao gerar, são enviados trechos do início, meio e fim. Confie no serviço antes de usá-lo. Aplique a sugestão ao rascunho, revise e clique em Salvar.
+Abra uma reunião transcrita e escolha Sugerir título e tags. Escolha Ollama, Unsloth ou um serviço compatível com OpenAI. Para Ollama, deixe o endereço em branco para usar o servidor do chat ou indique outro endereço local, como `http://127.0.0.1:11435`. Para os demais, inclua o caminho da API, por exemplo `http://127.0.0.1:8000/v1`. O aplicativo usa HTTP local em 127.0.0.1, inclusive quando você digita localhost. Para autenticar nos serviços compatíveis, defina OPENVOXIS_METADATA_ENDPOINT com o endereço completo usando 127.0.0.1 e OPENVOXIS_METADATA_KEY no ambiente antes de iniciar. A chave só segue para essa porta e caminho base. Sem esse endereço, a opção anterior OPENVOXIS_METADATA_PORT continua válida apenas para /v1. A listagem de modelos não envia a transcrição. Ao gerar, são enviados trechos do início, meio e fim. Confie no serviço antes de usá-lo. Aplique a sugestão ao rascunho, revise e clique em Salvar.
 
 Para agrupar perfis, escolha no Banco de vozes o perfil que permanecerá, ajuste o nome, marque as outras vozes e confirme. O destino mantém os próprios vetores. Para cada reunião é mantido o trecho disponível mais longo. Ao ouvir uma voz aparecem até três opções de gravações diferentes, quando disponíveis. O agrupamento atualiza os rótulos históricos e não tem desfazer.
 
@@ -114,3 +114,11 @@ A opção de poupar a transcrição de cópias fica desligada por padrão. Quand
 ## Migrar ajustes do Recorder
 
 Em Diagnóstico local, abra Importar ajustes do Recorder e selecione o arquivo config.json. Confira os valores antes de aplicar. O OpenVoxis ignora credenciais, caminhos, servidores, modelos, dispositivos específicos, captura de tela e regras de exclusão. Os limiares de fala e de identificação podem precisar de ajustes porque os modelos são diferentes. Para usar a redução de eco do macOS, escolha o microfone padrão.
+
+### Biblioteca e encerramento
+
+Use Atualizar biblioteca para reler as reuniões sem iniciar uma transcrição. A busca também aceita o identificador da reunião. As contagens de favoritas, notas e tags consideram a biblioteca inteira, sem a gravação em andamento. Separe tags por vírgula e clique no × para remover uma delas. Salvar consolida grafias que só diferem por maiúsculas e minúsculas. Salve antes de filtrar uma reunião para fora da lista.
+
+Abrir áudio usa o aplicativo padrão do sistema. Mostrar arquivo localiza a trilha. Também é possível abrir a pasta da reunião ou a biblioteca.
+
+Durante a reunião, abra Pendências antes de encerrar para conferir tópicos ainda não tratados e itens em aberto com seus responsáveis. Quando há duração planejada e pendências, o painel abre nos últimos cinco minutos. Marcar um tópico como tratado atualiza a pauta. Para desfazer, use Assuntos tratados no assistente.

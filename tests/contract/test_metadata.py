@@ -71,3 +71,42 @@ class Metadata(unittest.TestCase):
             finally:
                 service.shutdown()
                 thread.join()
+
+class MetadataEndpoints(unittest.TestCase):
+    @patch("workers.assistant.metadata.http.client.HTTPConnection")
+    def test_refuse_external_or_ambiguous_address(self, client):
+        for address in ("https://example.org", "http://localhost:0", "http://localhost:65536",
+                        "http://127.0.0.1:1234/../v1", "http://localhost:80@remote",
+                        "http://localhost:1234/v1?token=test"):
+            with self.assertRaises(ValueError):
+                metadata(dict(provider="unsloth", endpoint=address, listModels=True), None)
+        client.assert_not_called()
+
+    @patch.dict("os.environ", OPENVOXIS_METADATA_KEY="fixture",
+                OPENVOXIS_METADATA_ENDPOINT="http://127.0.0.1:5000/team/v1")
+    @patch("workers.assistant.metadata.http.client.HTTPConnection")
+    def test_binding_includes_path(self, client):
+        response = client.return_value.getresponse.return_value
+        response.status = 200
+        response.read.return_value = b'{"data":[{"id":"demo"}]}'
+        for base in ("/team/v1", "/other/v1"):
+            request = dict(provider="unsloth", endpoint="http://localhost:5000"+base, listModels=True)
+            self.assertEqual(metadata(request, None), ["demo"])
+            call = client.return_value.request.call_args
+            self.assertEqual(call.args, ("GET", base+"/models"))
+            self.assertEqual("Authorization" in call.kwargs["headers"], base == "/team/v1")
+
+    @patch("workers.assistant.metadata.http.client.HTTPConnection")
+    def test_separate_ollama(self, client):
+        response = client.return_value.getresponse.return_value
+        response.status = 200
+        response.read.return_value = b'{"models":[{"name":"demo"},{"name":"cloud"}]}'
+        data = dict(provider="ollama", endpoint="http://localhost:5001/team/", listModels=True)
+        self.assertEqual(metadata(data, None), ["demo"])
+        self.assertEqual(client.call_args.args, ("127.0.0.1", 5001))
+        client.return_value.request.assert_called_once_with("GET", "/team/api/tags")
+        data.update(listModels=False, transcript="fixture", model="demo")
+        def generate(model, prompt, port, base):
+            self.assertEqual((port, base), (5001, "/team"))
+            return {"title":"Test"}
+        metadata(data, generate)

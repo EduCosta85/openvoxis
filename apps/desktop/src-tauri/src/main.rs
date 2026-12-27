@@ -279,6 +279,7 @@ fn main() {
             meeting::mark,
             meeting::active_notes,
             meeting::reveal,
+            meeting::open_media,
             meeting::teams,
             meeting::call_panel,
             meeting::show_library,

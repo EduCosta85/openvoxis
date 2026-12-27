@@ -228,31 +228,83 @@ pub fn active_notes(app: State<App>, id: String, note: Option<String>) -> Result
 
 #[tauri::command]
 pub fn reveal(app: State<App>, id: String, track: String) -> Result<(), String> {
-    let key = uuid::Uuid::parse_str(&id)
+    let path = library_path(&app.3, Some(&id), Some(&track))?;
+    launch_library_path(path, true)
+}
+
+#[tauri::command]
+pub fn open_media(
+    app: State<App>,
+    id: Option<String>,
+    track: Option<String>,
+) -> Result<(), String> {
+    launch_library_path(
+        library_path(&app.3, id.as_deref(), track.as_deref())?,
+        false,
+    )
+}
+
+fn library_path(
+    root: &std::path::Path,
+    id: Option<&str>,
+    track: Option<&str>,
+) -> Result<std::path::PathBuf, String> {
+    if root.is_symlink() || !root.is_dir() {
+        return Err("Library unavailable".into());
+    }
+    let Some(id) = id else {
+        return if track.is_none() {
+            Ok(root.to_owned())
+        } else {
+            Err("Missing meeting".into())
+        };
+    };
+    let key = uuid::Uuid::parse_str(id)
         .map_err(|e| e.to_string())?
         .to_string();
-    if !matches!(track.as_str(), "mic" | "system") {
+    let dir = root.join(key);
+    if dir.is_symlink() || !dir.is_dir() {
+        return Err("Meeting unavailable".into());
+    }
+    let Some(track) = track else { return Ok(dir) };
+    if !matches!(track, "mic" | "system") {
         return Err("Unknown track".into());
     }
-    let dir = app.3.join(key);
     let mut path = dir.join(format!("{track}.wav"));
     if track == "system" && !path.exists() {
         path = dir.join("system.m4a");
     }
-    if dir.is_symlink() || path.is_symlink() || !path.is_file() {
+    if path.is_symlink() || !path.is_file() {
         return Err("Track unavailable".into());
     }
+    Ok(path)
+}
+
+fn launch_library_path(path: std::path::PathBuf, reveal: bool) -> Result<(), String> {
     #[cfg(target_os = "macos")]
-    let result = std::process::Command::new("/usr/bin/open")
-        .arg("-R")
-        .arg(path)
-        .spawn();
+    let result = {
+        let mut cmd = std::process::Command::new("/usr/bin/open");
+        if reveal {
+            cmd.arg("-R");
+        }
+        cmd.arg(path).spawn()
+    };
     #[cfg(target_os = "windows")]
     let result = std::process::Command::new("explorer.exe")
-        .arg(format!("/select,{}", path.display()))
+        .arg(if reveal {
+            format!("/select,{}", path.display())
+        } else {
+            path.display().to_string()
+        })
         .spawn();
     #[cfg(not(any(target_os = "macos", target_os = "windows")))]
-    let result = std::process::Command::new("xdg-open").arg(dir).spawn();
+    let result = std::process::Command::new("xdg-open")
+        .arg(if reveal {
+            path.parent().unwrap_or(&path)
+        } else {
+            &path
+        })
+        .spawn();
     let mut process = result.map_err(|e| e.to_string())?;
     std::thread::spawn(move || {
         let _ = process.wait();
@@ -382,4 +434,26 @@ fn bounded_meeting_cards_do_not_activate_review() {
     assert_eq!(first["title"], "Scope");
     assert_eq!(first["collectionOnly"], true);
     assert!(first.get("unknown").is_none() && saved.get("reviewModel").is_none());
+}
+
+#[test]
+fn library_only_resolves_known_media() {
+    use std::fs;
+    let id = uuid::Uuid::new_v4().to_string();
+    let root = std::env::temp_dir().join(&id);
+    let dir = root.join(&id);
+    fs::create_dir_all(&dir).unwrap();
+    let resolve = |track| library_path(&root, Some(&id), track);
+    assert_eq!(resolve(None).unwrap(), dir);
+    assert!(library_path(&root, Some("../"), None).is_err());
+    assert!(resolve(Some("system")).is_err());
+    fs::write(dir.join("system.m4a"), b"fixture").unwrap();
+    assert_eq!(resolve(Some("system")).unwrap(), dir.join("system.m4a"));
+    assert!(resolve(Some("../system")).is_err());
+    #[cfg(unix)]
+    {
+        std::os::unix::fs::symlink(dir.join("system.m4a"), dir.join("mic.wav")).unwrap();
+        assert!(resolve(Some("mic")).is_err());
+    }
+    fs::remove_dir_all(root).unwrap();
 }

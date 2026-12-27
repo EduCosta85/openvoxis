@@ -22,12 +22,12 @@ def schema(question, title_only=False):
     return shape(fields)
 
 
-def run(model, prompt):
+def run(model, prompt, port=None, base=""):
     if not model.strip() or "cloud" in model.lower():
         raise ValueError("Select an installed local Ollama model")
-    conn = http.client.HTTPConnection("127.0.0.1", int(os.getenv("OPENVOXIS_OLLAMA_PORT", "11434")), timeout=120)
+    conn = http.client.HTTPConnection("127.0.0.1", port or int(os.getenv("OPENVOXIS_OLLAMA_PORT", "11434")), timeout=120)
     try:
-        conn.request("POST", "/api/show", json.dumps({"model": model}), {"Content-Type": "application/json"})
+        conn.request("POST", base + "/api/show", json.dumps({"model": model}), {"Content-Type": "application/json"})
         response = conn.getresponse()
         details = json.loads(response.read())
         if response.status != 200 or details.get("remote_host") or details.get("remote_model"):
@@ -37,7 +37,7 @@ def run(model, prompt):
         title_only = prompt.startswith("Return only JSON with a concise meeting title")
         payload = json.dumps({"model": model, "stream": False, "format": schema(prompt.startswith("Answer"), title_only),
                               "prompt": prompt, "options": {"temperature": 0, "num_predict": 256 if title_only else 1536}})
-        conn.request("POST", "/api/generate", payload, {"Content-Type": "application/json"})
+        conn.request("POST", base + "/api/generate", payload, {"Content-Type": "application/json"})
         response = conn.getresponse()
         if response.status != 200:
             raise ValueError(f"Ollama HTTP {response.status}. Check the selected local model.")
@@ -267,7 +267,7 @@ if __name__ == "__main__":
     data = json.load(sys.stdin.buffer)
     if data.get("lookup"):
         print(json.dumps(lookup_topics(data, report_step)))
-    elif data.get("metadata") and not (data.get("listModels") and data.get("provider")=="ollama"):
+    elif data.get("metadata"):
         print(json.dumps(metadata(data, run)))
     elif data.get("listModels"):
         client = http.client.HTTPConnection("127.0.0.1", int(os.getenv("OPENVOXIS_OLLAMA_PORT", "11434")), timeout=4)

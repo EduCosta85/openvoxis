@@ -7,7 +7,7 @@ w.BroadcastChannel=BroadcastChannel;
 w.TextEncoder=TextEncoder;
 w.TextDecoder=TextDecoder;
 w.HTMLMediaElement.prototype.pause=()=>{};
-let row,plan,extras={},edited,reported,copied;
+let openedMedia,row,plan,extras={},edited,reported,copied;
 const queued=process.argv.includes("--queue");
 let cancel,activeKey;
 Object.defineProperty(w.navigator,"language",{value:"en-US"});
@@ -92,7 +92,13 @@ w.__TAURI_INTERNALS__={convertFileSrc:path=>"file://"+path,transformCallback:()=
   case "tracks":return row.status==="running"?["mic.wav"]:queued?[]:["mic.wav","system.wav"];
   case "extra":if(a.value!==undefined)extras[a.key]=a.value;return extras[a.key]||"";
   case "live_text":return [liveRows,"",delayed];
+  case "open_media":openedMedia=a;return true;
   case "assistant":
+    if(a.request.metadata){
+      assert.equal(a.request.endpoint,"http://127.0.0.1:5001");
+      if(a.request.listModels){assert.equal(a.request.transcript,"");return ["demo"]}
+      return {title:"Fixture title",tags:["One","Two"]};
+    }
     if(a.request.lookup){
       assert.equal(a.request.lookup,"sections");
       assert.deepEqual(Array.from(a.request.topics),["First","Second"]);
@@ -207,8 +213,12 @@ async function run(){
  assert.equal(find("button","Add system audio"),undefined);
  assert.equal(plan.retentionDays,0);assert.equal(plan.minutes,5);assert.equal(plan.agenda,"First\nSecond");
  assert.match(doc.body.textContent,/2 topics remaining/);
+ const closing=find("summary","Before you finish").parentElement;
+ assert.ok(closing.open);
+ await click(closing.querySelector("input"));
+ assert.doesNotMatch(closing.textContent,/First/);
+ assert.match(closing.textContent,/Second/);
  await click(find("summary","Assistant and chat"));
- await click(find("label","First").querySelector("input"));
  assert.deepEqual(JSON.parse(extras.assistant).covered,["First"]);
  if(!queued){
    const panel=find("summary","Prepare context from the agenda").parentElement;
@@ -288,6 +298,27 @@ async function run(){
    track.play=async()=>{paused=false;track.dispatchEvent(new w.Event("play"))};
    track.pause=()=>{paused=true};
  }
+ await click(find("button","Open audio"));
+ assert.equal(openedMedia.id,row.id);
+ assert.ok(["system","mic"].includes(openedMedia.track));
+ await click(find("button","Open meeting folder"));
+ assert.equal(openedMedia.track,null);
+ await click(find("summary","Suggest title and tags"));
+ await input(find("label","Local endpoint").querySelector("input"),"http://127.0.0.1:5001");
+ await click(find("button","List models"));
+ await input(find("label","Title model").querySelector("input"),"demo");
+ await click(find("button","Generate suggestion"));
+ await click(find("button","Apply to draft"));
+ const tags=find("label","Tags").querySelector("input");
+ assert.equal(tags.value,"One, Two");
+ await click(doc.querySelector('[aria-label="Remove tag One"]'));
+ await click(find("button","Refresh library"));
+ assert.equal(tags.value,"Two");
+ assert.ok(tags.isConnected);
+ await input(tags,"Two, two, Three");
+ await click([...doc.querySelectorAll("button")].find(b=>b.textContent==="Save"));
+ assert.equal(edited.tags,"Two, Three");
+ assert.equal(edited.title,"Fixture title");
  await click(find("button","Play meeting"));
  assert.ok(tracks.every(t=>!t.paused));
  tracks[1].currentTime=3;

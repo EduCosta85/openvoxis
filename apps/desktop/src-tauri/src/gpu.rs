@@ -26,15 +26,12 @@ pub fn sample() -> Option<u32> {
 
 #[cfg(target_os = "windows")]
 pub fn sample() -> Option<u32> {
-    use std::os::windows::process::CommandExt;
-    let script = r#"
-$ErrorActionPreference='Stop'
-$rows=Get-CimInstance Win32_PerfFormattedData_GPUPerformanceCounters_GPUEngine -OperationTimeoutSec 3
-$engines=$rows | Group-Object { $_.Name -replace '^pid_\d+_', '' } | ForEach-Object {
-   ($_.Group | Measure-Object -Property UtilizationPercentage -Sum).Sum
+    query_gpu(include_str!("../../../../native/windows/gpu.ps1"))
 }
-if ($null -ne $engines) { [Math]::Min(100,[int](($engines|Measure-Object -Maximum).Maximum)) }
-"#;
+
+#[cfg(target_os = "windows")]
+fn query_gpu(script: &str) -> Option<u32> {
+    use std::os::windows::process::CommandExt;
     let output = std::process::Command::new("powershell.exe")
         .creation_flags(0x08000000)
         .args(["-NoProfile", "-NonInteractive", "-Command", script])
@@ -67,4 +64,20 @@ fn reads_busiest_device_and_distinguishes_missing_data() {
     );
     assert_eq!(utilization("unsupported"), None);
     assert_eq!(utilization(r#""Device Utilization %"=1000"#), None);
+}
+
+#[cfg(all(test, target_os = "windows"))]
+#[test]
+fn gpu_groups_processes_per_engine_and_rejects_missing_samples() {
+    let script = include_str!("../../../../native/windows/gpu.ps1");
+    for (rows, expected) in [
+        ("@()",None),
+        ("[pscustomobject]@{Name='pid_1_gpu0';UtilizationPercentage=$null}",None),
+        ("[pscustomobject]@{Name='pid_1_gpu0';UtilizationPercentage=0}",Some(0)),
+        ("@([pscustomobject]@{Name='pid_1_gpu0';UtilizationPercentage=31},[pscustomobject]@{Name='pid_2_gpu0';UtilizationPercentage=33},[pscustomobject]@{Name='pid_1_gpu1';UtilizationPercentage=50})",Some(64)),
+        ("[pscustomobject]@{Name='pid_1_gpu0';UtilizationPercentage=101}",Some(100)),
+    ]{
+        let fixture=format!("function Get-CimInstance {{ {rows} }}\n{script}");
+        assert_eq!(query_gpu(&fixture),expected);
+    }
 }

@@ -151,9 +151,11 @@ export function Simulator() {
     setReview("");
     window.dispatchEvent(new CustomEvent("retention-changed",{detail:{}}));
   }
-  const tags=Array.from(new Set(rows.flatMap(row=>row.tags.split(",").map(x=>x.trim()).filter(Boolean)))).sort();
-  const past = rows.filter(row => row !== active && (!speaker||row.transcript.includes("] "+speaker+": ")) && (!notesOnly||row.notes.trim()) && (!tag||row.tags.split(',').map(x=>x.trim()).includes(tag)) && (!stars || row.starred) &&
-    [row.title,row.notes,row.tags,showNames(row.transcript,profiles)].join(" ").toLowerCase().includes(query.trim().toLowerCase()));
+  const library=rows.filter(row=>row!==active);
+  const tags=new Map<string,number>();
+  for(const row of library)for(const key of new Set(tagList(row.tags).map(t=>t.toLowerCase())))tags.set(key,(tags.get(key)||0)+1);
+  const past = rows.filter(row => row !== active && (!speaker||row.transcript.includes("] "+speaker+": ")) && (!notesOnly||row.notes.trim()) && (!tag||tagList(row.tags).some(t=>t.toLowerCase()===tag)) && (!stars || row.starred) &&
+    [row.id,row.title,row.notes,row.tags,showNames(row.transcript,profiles)].join(" ").toLowerCase().includes(query.trim().toLowerCase()));
 
   const speech=useSpeechProgress(pt,()=>{
     pauseQueue.current=true;setPaused(true);localStorage.setItem("pause-transcription","true");
@@ -417,10 +419,12 @@ export function Simulator() {
     </aside>}
     {!!failures.length&&<aside role="alert">{failures.map((f,i)=><p key={i}>{f}</p>)}<button onClick={()=>setFailures([])}>OK</button></aside>}
     <div className="filters">
+      <button disabled={busy||!!active||!!job} onClick={()=>void sessions("list").then(setRows).catch(e=>setError(String(e)))}>{pt?"Atualizar biblioteca":"Refresh library"}</button>
+      <button onClick={()=>invoke("open_media",{id:null,track:null}).catch(e=>setError(String(e)))}>{pt?"Abrir pasta da biblioteca":"Open library folder"}</button>
       <input type="search" placeholder={pt?"Buscar nas reuniões":"Search meetings"} value={query} onChange={e=>setQuery(e.target.value)}/>
-      <label><input type="checkbox" checked={stars} onChange={e=>setStars(e.target.checked)}/>{pt?"Favoritas":"Favorites"}</label>
-      <label><input type="checkbox" checked={notesOnly} onChange={e=>setNotesOnly(e.target.checked)}/>{pt?"Com notas":"Has notes"}</label>
-      <select value={tag} onChange={e=>setTag(e.target.value)}><option value="">{pt?"Todas as tags":"All tags"}</option>{tags.map(v=><option key={v}>{v}</option>)}</select>
+      <label><input type="checkbox" checked={stars} onChange={e=>setStars(e.target.checked)}/>{pt?"Favoritas":"Favorites"} ({library.filter(r=>r.starred).length})</label>
+      <label><input type="checkbox" checked={notesOnly} onChange={e=>setNotesOnly(e.target.checked)}/>{pt?"Com notas":"Has notes"} ({library.filter(r=>r.notes.trim()).length})</label>
+      <select value={tag} onChange={e=>setTag(e.target.value)}><option value="">{pt?"Todas as tags":"All tags"}</option>{Array.from(tags.keys()).sort().map(v=><option key={v} value={v}>{v} ({tags.get(v)})</option>)}</select>
       {!!Object.keys(profiles).length&&<select value={speaker} onChange={e=>setSpeaker(e.target.value)}>
         <option value="">{pt?"Todos os locutores":"All speakers"}</option>
         {Object.entries(profiles).map(([id,name])=><option key={id} value={id}>{name} · {rows.filter(r=>r.transcript.includes("] "+id+": ")).length}</option>)}
@@ -435,6 +439,12 @@ export function Simulator() {
       <b>{t[row.status]}</b>
     </article><Tracks raw={row.transcript} profiles={profiles} refresh={setProfiles} reviewing={review===row.id} row={{...row,transcript:showNames(row.transcript,profiles)}} pt={pt} locked={!!job||review===row.id||!!active} remove={()=>setRows(prev=>prev.filter(r=>r.id!==row.id))} update={patch=>setRows(current=>current.map(item=>item.id===row.id?{...item,...patch}:item))}/></div>)}
   </main>;
+}
+
+function tagList(value:string){
+  const unique=new Map<string,string>();
+  for(const tag of value.split(",").map(t=>t.trim()))if(tag&&!unique.has(tag.toLowerCase()))unique.set(tag.toLowerCase(),tag);
+  return Array.from(unique.values());
 }
 
 function Tracks({raw,profiles,refresh,row,pt,update,locked,remove,reviewing}:{raw:string;profiles:Profiles;refresh:(v:Profiles)=>void;reviewing:boolean;locked:boolean;remove:()=>void;row:Session;pt:boolean;update:(patch:Partial<Session>)=>void}) {
@@ -560,8 +570,10 @@ function Tracks({raw,profiles,refresh,row,pt,update,locked,remove,reviewing}:{ra
         const transcript=await speech.transcribe(id,retryLanguage==="saved"?undefined:retryLanguage);
         update({transcript});
       } else {
-        await invoke("edit",{id,...draft});
-        update(draft);
+        const saved={...draft,tags:tagList(draft.tags).join(", ")};
+        await invoke("edit",{id,...saved});
+        setDraft(saved);
+        update(saved);
       }
       setMessage(pt?"Salvo":"Saved");
     } catch(e){setMessage(String(e))}
@@ -579,6 +591,7 @@ function Tracks({raw,profiles,refresh,row,pt,update,locked,remove,reviewing}:{ra
     </div>}
     {paths.map((path,index)=><label className="track" key={path}>
       {path.endsWith("mic.wav") ? pt?"Microfone":"Microphone" : pt?"Sistema":"System"}
+      <button onClick={()=>invoke("open_media",{id,track:path.endsWith("mic.wav")?"mic":"system"}).catch(e=>setMessage(String(e)))}>{pt?"Abrir áudio":"Open audio"}</button>
       <button onClick={()=>invoke("reveal",{id,track:path.endsWith("mic.wav")?"mic":"system"}).catch(e=>setMessage(String(e)))}>{pt?"Mostrar arquivo":"Reveal file"}</button>
       <audio controls preload="metadata" ref={el=>{if(el)players.current[index]=el}}
         onTimeUpdate={e=>follow(e.currentTarget,index)}
@@ -595,7 +608,9 @@ function Tracks({raw,profiles,refresh,row,pt,update,locked,remove,reviewing}:{ra
       suggest={(title,tags)=>setDraft({...draft,title:title||draft.title,tags:tags||draft.tags})}/>}
     <div className="fields">
       <label>{pt?"Título":"Title"}<input value={draft.title} onChange={e=>setDraft({...draft,title:e.target.value})}/></label>
+      <button onClick={()=>invoke("open_media",{id,track:null}).catch(e=>setMessage(String(e)))}>{pt?"Abrir pasta da reunião":"Open meeting folder"}</button>
       <label>Tags<input value={draft.tags} onChange={e=>setDraft({...draft,tags:e.target.value})}/></label>
+      {tagList(draft.tags).map(tag=><button key={tag} aria-label={(pt?"Remover tag ":"Remove tag ")+tag} onClick={()=>setDraft({...draft,tags:tagList(draft.tags).filter(t=>t!==tag).join(", ")})}>{tag} ×</button>)}
       <label>{pt?"Anotações":"Notes"}<textarea ref={noteField} value={draft.notes} onChange={e=>setDraft({...draft,notes:e.target.value})}/></label>
       <NoteTools field={noteField} value={draft.notes} pt={pt} change={notes=>setDraft({...draft,notes})}/>
       <label><input type="checkbox" checked={draft.starred} onChange={e=>setDraft({...draft,starred:e.target.checked})}/>{pt?"Favorita":"Favorite"}</label>

@@ -218,6 +218,14 @@ export function Assistant({id,pt,transcript,notes,suggest,finish,jump,elapsed,tu
  if(finish)return <><small role="status">{status}</small><button disabled={!busy} onClick={cancel}>{label("Interromper revisão","Stop review")}</button></>;
  return <>
  {ending&&<aside role="status">{remaining===0?label("Tempo previsto encerrado","Planned time reached"):remaining+label(" min restantes"," min left")} · {left.length} {label("assuntos restantes","topics remaining")} · {pending.length} {label("itens em aberto","open items")}</aside>}
+ {elapsed!==undefined&&!!(left.length+pending.length)&&<details key={ending?"ending":"live"} open={ending}>
+   <summary>{label("Pendências antes de encerrar","Before you finish")}</summary>
+   {left.length>0&&<p>{label("Quais assuntos ainda precisamos abordar?","Which topics still need discussion?")}</p>}
+   {left.map(topic=><label key={topic}><input type="checkbox" checked={false} disabled={busy}
+     onChange={()=>void save({...data,covered:[...(data.covered||[]),topic]})}/>{topic}</label>)}
+   {pending.length>0&&<><p>{label("O que falta resolver e quem vai acompanhar?","What remains unresolved and who will follow up?")}</p>
+     <ul>{pending.map((item,index)=><li key={index}>{item.text}{item.owner&&" · "+item.owner}</li>)}</ul></>}
+ </details>}
  <details className="assistant">
    <summary>{label("Assistente e conversa","Assistant and chat")}</summary>
    <p>{label("Usa o Ollama deste computador. Escolha um modelo local instalado.","Uses Ollama on this computer. Choose an installed local model.")}</p>
