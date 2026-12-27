@@ -27,3 +27,34 @@ class Replay(unittest.TestCase):
         item=dict(kind="topic",text="agenda",at=0)
         self.assertEqual(evaluate([dict(item,hidden=True),dict(item,superseded=True)],[item])["matches"],0)
         self.assertEqual(evaluate([dict(item,text="unrelated")],[item])["matches"],0)
+
+    def test_matching_can_reassign_a_flexible_suggestion(self):
+        labels = [dict(kind="task", at=10, text="release"), dict(kind="task", at=14, text="notes")]
+        both = dict(kind="task", at=11, text="release notes")
+        for order in ([both, labels[0]], [labels[0], both]):
+            self.assertEqual(evaluate(order, labels, window=6)["matches"], 2)
+            self.assertEqual(evaluate(order, labels, window=2)["matches"], 1)
+
+    def test_benchmark_excludes_retired_items_from_totals(self):
+        from workers.assistant.benchmark import benchmark
+        item = dict(kind="task", at=0, text="Ship", quote="Ship", phase="live")
+        cases = [dict(language="English", transcript="[00:00] A: Ship",
+                      labels=[item, dict(item, dismissed=True)])]
+        result = benchmark(cases, "fixture", lambda *_: [item, dict(item, replaced=True, quote="obsolete")])
+        for score in result.values():
+            self.assertEqual((score["matched"],score["expected"],score["returned"]), (1,1,1))
+
+    def test_live_batches_follow_pause_speaker_change_and_maximum(self):
+        batches = []
+        def generate(data):
+            batches.append(data["transcript"].splitlines())
+            return {"items":[]}
+        lines = ["[00:00] A: start","[00:31] B: after pause",
+                 "[00:39] B: two","[00:47] B: three","[00:55] B: four",
+                 "[01:02] C: switch","[01:03] C: next"]
+        replay("\n".join(lines), "fixture", "en", 0, generate)
+        self.assertEqual(batches, [lines[:1], lines[1:6], lines[6:], lines])
+        batches.clear()
+        lines = [f"[{s//60:02}:{s%60:02}] A: continuing" for s in range(0, 96, 5)]
+        replay("\n".join(lines), "fixture", "en", 0, generate)
+        self.assertEqual(batches, [lines[:18], lines[18:], lines])

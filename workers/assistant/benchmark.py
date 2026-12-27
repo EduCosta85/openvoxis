@@ -3,14 +3,14 @@ import argparse
 import json
 from pathlib import Path
 
-from workers.assistant.replay import evaluate, replay
+from workers.assistant.replay import evaluate, replay, visible
 
 
 def benchmark(cases, model, run=replay):
     totals = {}
     for case in cases:
-        text, language, labels = case["transcript"], case["language"], case["labels"]
-        items = run(text, model, language, 0)
+        text, language, labels = case["transcript"], case["language"], visible(case["labels"])
+        items = visible(run(text, model, language, 0))
         if any(not item["quote"] or item["quote"] not in text for item in items):
             raise ValueError("Found an unsupported quote")
         for phase, subset in (("live", [i for i in items if i["phase"] == "live"]), ("combined", items)):

@@ -431,7 +431,7 @@ async fn transcribe(
                     return Err(e.to_string());
                 }
             }
-            let output = worker_job.speech(child, updates)?;
+            let output = worker_job.wait(child, updates, "final")?;
             if !output.status.success() {
                 return Err(String::from_utf8_lossy(&output.stderr)
                     .lines()
@@ -560,6 +560,7 @@ fn runtime(meetings: &std::path::Path) -> Result<(PathBuf, PathBuf), String> {
 async fn assistant(
     app: State<'_, App>,
     mut request: serde_json::Value,
+    updates: tauri::ipc::Channel<serde_json::Value>,
 ) -> Result<serde_json::Value, String> {
     use std::io::Write;
     use std::process::{Command, Stdio};
@@ -613,7 +614,7 @@ async fn assistant(
             return Err(e.to_string());
         }
         drop(input);
-        let output = job.wait(child)?;
+        let output = job.wait(child, updates, "assistant")?;
         if !output.status.success() {
             return Err(String::from_utf8_lossy(&output.stderr)
                 .lines()

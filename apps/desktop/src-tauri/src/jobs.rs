@@ -48,14 +48,11 @@ impl Job {
         let stderr = drain(child.stderr.take().unwrap());
         self.collect(child, stderr, "import")
     }
-    pub fn wait(&self, mut child: Child) -> Result<Output, String> {
-        let stderr = drain(child.stderr.take().unwrap());
-        self.collect(child, stderr, "assistant")
-    }
-    pub fn speech(
+    pub fn wait(
         &self,
         mut child: Child,
         updates: tauri::ipc::Channel<serde_json::Value>,
+        role: &'static str,
     ) -> Result<Output, String> {
         let pipe = child.stderr.take().unwrap();
         let stderr = std::thread::spawn(move || {
@@ -63,7 +60,7 @@ impl Job {
                 let _ = updates.send(value);
             })
         });
-        self.collect(child, stderr, "final")
+        self.collect(child, stderr, role)
     }
     fn collect(
         &self,
@@ -151,15 +148,26 @@ fn worker_output_and_termination() {
             .unwrap()
     };
     let job = Job::register(None).unwrap();
-    let result = job.wait(spawn()).unwrap();
+    let result = job
+        .wait(spawn(), tauri::ipc::Channel::new(|_| Ok(())), "assistant")
+        .unwrap();
     assert!(result.status.success() && !result.stdout.is_empty());
     cancel_assistant(job.key.clone());
-    assert_eq!(job.wait(spawn()).unwrap_err(), "Cancelled");
+    assert_eq!(
+        job.wait(spawn(), tauri::ipc::Channel::new(|_| Ok(())), "assistant")
+            .unwrap_err(),
+        "Cancelled"
+    );
     assert_eq!(job.conversion(spawn()).unwrap_err(), "Cancelled");
     let mut timed = Job::register(None).unwrap();
     timed.start -= Duration::from_secs(301);
     assert!(timed.conversion(spawn()).unwrap().status.success());
-    assert_eq!(timed.wait(spawn()).unwrap_err(), "Assistant timeout");
+    assert_eq!(
+        timed
+            .wait(spawn(), tauri::ipc::Channel::new(|_| Ok(())), "assistant")
+            .unwrap_err(),
+        "Assistant timeout"
+    );
 }
 
 static TRANSCRIBING: AtomicBool = AtomicBool::new(false);
@@ -200,7 +208,17 @@ fn progress_lines(
         {
             if matches!(
                 value["stage"].as_str(),
-                Some("models" | "language" | "decode" | "voices" | "merge")
+                Some(
+                    "models"
+                        | "language"
+                        | "decode"
+                        | "voices"
+                        | "merge"
+                        | "lookup"
+                        | "sources"
+                        | "answer"
+                        | "review"
+                )
             ) {
                 send(value);
                 continue;
@@ -216,11 +234,12 @@ fn progress_lines(
 fn speech_events_are_separate_from_errors() {
     let mut events = vec![];
     let err = progress_lines(
-        &b"warning\nOV_PROGRESS {\"stage\":\"decode\"}\nfailed\n"[..],
+        &b"OV_PROGRESS {\"stage\":\"answer\",\"position\":2}\nwarning\nOV_PROGRESS {\"stage\":\"decode\"}\nfailed\n"[..],
         |v| events.push(v),
     )
     .unwrap();
-    assert_eq!(events.len(), 1);
+    assert_eq!(events.len(), 2);
+    assert_eq!(events[0]["position"], 2);
     assert_eq!(err, b"failed");
 }
 

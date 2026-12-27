@@ -761,3 +761,51 @@ fn close_excludes_late_audio_and_only_pads_started_tracks() {
         }
     }
 }
+
+#[test]
+#[ignore = "two hours per clock direction, run with cargo test --release"]
+fn two_hour_device_clock_and_rate_switches() {
+    use std::io::{self, Seek, SeekFrom, Write};
+    // Count bytes without retaining the audio or normalizing both tracks at stop.
+    struct Counter(u64, u64);
+    impl Write for Counter {
+        fn write(&mut self, bytes: &[u8]) -> io::Result<usize> {
+            self.0 += bytes.len() as u64;
+            self.1 = self.1.max(self.0);
+            Ok(bytes.len())
+        }
+        fn flush(&mut self) -> io::Result<()> {
+            Ok(())
+        }
+    }
+    impl Seek for Counter {
+        fn seek(&mut self, pos: SeekFrom) -> io::Result<u64> {
+            self.0 = match pos {
+                SeekFrom::Start(n) => n,
+                SeekFrom::Current(n) => self.0.checked_add_signed(n).unwrap(),
+                SeekFrom::End(_) => unreachable!(),
+            };
+            Ok(self.0)
+        }
+    }
+    for ppm in [-400i64, 400] {
+        let mut sink = Counter(0, 0);
+        let spec = WavSpec {
+            channels: 1,
+            sample_rate: RATE,
+            bits_per_sample: 16,
+            sample_format: hound::SampleFormat::Int,
+        };
+        let wav = WavWriter::new(&mut sink, spec).unwrap();
+        let tick = |i: i64| (i * 480 * (1_000_000 - ppm) / 1_000_000) as u64;
+        let blocks = (1..=720000).map(|i| {
+            let rate = [16000, 44100, 48000][((i - 1) / 60000 % 3) as usize];
+            (tick(i), rate, vec![0.1; (rate / 100) as usize])
+        });
+        write(wav, blocks).unwrap();
+        let frames = (sink.1 - 44) / 2;
+        let error = frames.abs_diff(tick(720000));
+        eprintln!("{ppm} ppm, end offset {error} frames");
+        assert!(error < 36 * 48);
+    }
+}

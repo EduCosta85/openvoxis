@@ -24,7 +24,7 @@ def replay(text, model, language, speed, generate=respond):
     def collect(batch, phase):
         for item in generate(dict(transcript="\n".join(line for _, line in batch),
                                   model=model, language=language))["items"]:
-            if item.get("hidden") or item.get("superseded"):
+            if not visible([item]):
                 continue
             source = next((at for at, line in batch if item["quote"] in line), None)
             key = item["kind"], item["quote"].casefold()
@@ -32,14 +32,35 @@ def replay(text, model, language, speed, generate=respond):
                 seen.add(key)
                 found.append(dict(item, at=source, phase=phase))
 
-    for at, line in turns(text):
+    def speaker(line):
+        match = re.match(r"^\[\d+:\d+\]\s+([^:]+):", line)
+        return match[1] if match else None
+
+    def advance(at):
+        nonlocal previous
         if speed > 0:
             time.sleep(max(0, at - previous) / speed)
         previous = at
-        if batch and at - batch[0][0] >= 60:
-            collect(batch, "live")
-            batch.clear()
+
+    for at, line in turns(text):
+        if batch:
+            first = batch[0][0]
+            deadline = min(first + 90, max(first + 30, batch[-1][0] + 10))
+            if len(batch) > 1:
+                before, last = (speaker(entry[1]) for entry in batch[-2:])
+                if before and last and before != last:
+                    deadline = min(deadline, max(first + 30, batch[-1][0]))
+            if at >= deadline:
+                advance(deadline)
+                collect(batch, "live")
+                batch.clear()
+        advance(at)
         batch.append((at, line))
+        if at - batch[0][0] >= 30 and len(batch) > 1:
+            before, last = (speaker(entry[1]) for entry in batch[-2:])
+            if before and last and before != last:
+                collect(batch, "live")
+                batch.clear()
     if batch:
         collect(batch, "live")
     final = list(turns(text))
@@ -48,27 +69,57 @@ def replay(text, model, language, speed, generate=respond):
     return found
 
 
+def visible(items):
+    return [item for item in items if not any(item.get(flag) for flag in
+            ("hidden", "superseded", "dismissed", "replaced"))]
+
+
 def evaluate(found, labels, window=60):
-    found = [x for x in found if not x.get("hidden") and not x.get("superseded")]
-    labels = [x for x in labels if not x.get("hidden") and not x.get("superseded")]
-    matches = []
-    used = set()
+    """Match each eligible prediction and reference at most once, independent of order."""
+    from collections import deque
+    found, labels = visible(found), visible(labels)
+    def words(item):
+        return set(re.findall(r"\w+", item["text"].casefold()))
+
+    vocabulary = [words(label) for label in labels]
+    neighbors = []
     for item in found:
         possible = []
+        tokens = words(item)
         for index, target in enumerate(labels):
             gap = abs(item["at"] - target["at"])
-            if index in used or item["kind"] != target["kind"] or gap > window:
+            if item["kind"] != target["kind"] or gap > window:
                 continue
-            common = set(re.findall(r"\w+", item["text"].casefold())).intersection(
-                re.findall(r"\w+", target["text"].casefold()))
+            common = tokens.intersection(vocabulary[index])
             if common:
                 possible.append((gap, -len(common), index))
-        if possible:
-            index = min(possible)[2]
-            used.add(index)
-            matches.append(index)
-    return dict(matches=len(matches), precision=len(matches)/len(found) if found else None,
-                recall=len(matches)/len(labels) if labels else None)
+        neighbors.append([index for _, _, index in sorted(possible)])
+
+    # A flexible match can move to free a label for a more constrained item.
+    owner, assignment = {}, {}
+    for start in range(len(found)):
+        queue = deque([start])
+        via = {}
+        while queue:
+            candidate = queue.popleft()
+            for label in neighbors[candidate]:
+                if label in via:
+                    continue
+                via[label] = candidate
+                if label in owner:
+                    queue.append(owner[label])
+                    continue
+                while label is not None:
+                    item = via[label]
+                    owner[label] = item
+                    previous = assignment.get(item)
+                    assignment[item] = label
+                    label = previous
+                queue.clear()
+                break
+    total = len(owner)
+    return dict(matches=total, precision=total/len(found) if found else None,
+                recall=total/len(labels) if labels else None)
 
 
 if __name__ == "__main__":

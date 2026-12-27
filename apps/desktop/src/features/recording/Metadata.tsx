@@ -1,4 +1,4 @@
-import {invoke} from "@tauri-apps/api/core";
+import {Channel,invoke} from "@tauri-apps/api/core";
 import {useEffect,useRef,useState} from "react";
 
 type Proposal={title:string;tags:string[]};
@@ -28,7 +28,7 @@ export function Metadata({id,pt,transcript,apply}:Props){
     job.current=key;
     setBusy(true);setError("");
     try{
-      const result=await invoke<Proposal|string[]>("assistant",{request:{
+      const result=await invoke<Proposal|string[]>("assistant",{updates:new Channel(),request:{
         job:key,metadata:true,listModels,provider,model,port:Number(port),pt,
         transcript:listModels?"":transcript
       }});

@@ -82,7 +82,7 @@ w.__TAURI_INTERNALS__={convertFileSrc:path=>"file://"+path,transformCallback:()=
     return row?[row]:[];
   case "add_source":
     assert.equal(a.id,row.id);assert.equal(a.system,true);added=true;return;
-  case "tracks":return row.status==="running"?["mic.wav"]:[];
+  case "tracks":return row.status==="running"?["mic.wav"]:queued?[]:["mic.wav","system.wav"];
   case "extra":if(a.value!==undefined)extras[a.key]=a.value;return extras[a.key]||"";
   case "live_text":return [liveRows,"",delayed];
   case "assistant":
@@ -90,6 +90,9 @@ w.__TAURI_INTERNALS__={convertFileSrc:path=>"file://"+path,transformCallback:()=
       assert.equal(a.request.lookup,"sections");
       assert.deepEqual(Array.from(a.request.topics),["First","Second"]);
       assert.equal(a.request.transcript,undefined);
+      a.updates.onmessage({stage:"lookup",position:1,total:2});
+      await wait(40);
+      assert.match(doc.body.textContent,/Looking up topics · 1\/2/);
       return {sources:[["Policy","Synthetic excerpt"]],failed:[]};
     }
     if(!a.request.transcript)return [];
@@ -249,6 +252,25 @@ async function run(){
  assert.match(doc.body.textContent,/deadline changed/);
  await click(find("button","Refresh"));
  await click(find("summary","Details and notes"));
+ const tracks=[...doc.querySelectorAll(".track audio")];
+ assert.equal(tracks.length,2);
+ for(const [index,track] of tracks.entries()){
+   let paused=true;
+   Object.defineProperties(track,{duration:{value:index?62:5},paused:{get:()=>paused}});
+   track.play=async()=>{paused=false;track.dispatchEvent(new w.Event("play"))};
+   track.pause=()=>{paused=true};
+ }
+ await click(find("button","Play meeting"));
+ assert.ok(tracks.every(t=>!t.paused));
+ tracks[1].currentTime=3;
+ tracks[1].dispatchEvent(new w.Event("timeupdate"));await wait();
+ assert.equal(tracks[0].currentTime,3);
+ assert.match(doc.querySelector('[aria-current="time"]').textContent,/Welcome/);
+ await click([...doc.querySelectorAll(".utterance")].find(el=>el.textContent.includes("Thanks")));
+ assert.equal(tracks[0].paused,true);assert.equal(tracks[1].paused,false);
+ assert.equal(tracks[1].currentTime,8);
+ await click(find("button","Pause"));
+ assert.ok(tracks.every(t=>t.paused));
  await click(find("button","Name speaker"));
  await input(find("label","Name across all meetings").querySelector("input"),"Renamed");
  await click(find("button","Save name"));

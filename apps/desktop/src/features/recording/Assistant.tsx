@@ -1,7 +1,7 @@
 import {agendaCards,remainingMinutes} from "./agenda";
 import {timestamp} from "./timeline";
 import {collect,pendingSpeech,type Batch} from "./collection";
-import {invoke} from "@tauri-apps/api/core";
+import {Channel,invoke} from "@tauri-apps/api/core";
 import {useEffect,useState,useRef} from "react";
 
 import {reconcile,type Item} from "./reconcile";
@@ -72,6 +72,20 @@ export function Assistant({id,pt,transcript,notes,suggest,finish,jump,elapsed,tu
    try{await invoke("extra",{id,key:"assistant",value:JSON.stringify(next)})}
    catch(e){if(finish||strict)throw e;setError(String(e))}
  }
+ function progress(key:string){
+   const updates=new Channel<{stage:string;position:number;total:number}>();
+   updates.onmessage=({stage,position,total})=>{
+     if(job.current!==key)return;
+     const names:Record<string,string>={
+       lookup:label("Consultando tópicos","Looking up topics"),
+       sources:label("Consultando fontes","Searching sources"),
+       answer:label("Verificando evidências","Checking evidence"),
+       review:label("Revisando falas","Reviewing speech")
+     };
+     if(names[stage])setStatus([names[stage],total?position+"/"+total:"",stage==="lookup"?"":model].filter(Boolean).join(" · "));
+   };
+   return updates;
+ }
  async function lookup(topics?:string[]){
    const query=topics?.[0]??topic.trim();
    if(job.current||!query)return;
@@ -80,15 +94,15 @@ export function Assistant({id,pt,transcript,notes,suggest,finish,jump,elapsed,tu
    job.current=key;
    setBusy(true);setError("");setStatus("");setHits([]);
    try{
-     const result=await invoke<{sources:[string,string][];failed:string[]}>("assistant",{request:{
+     const result=await invoke<{sources:[string,string][];failed:string[]}>("assistant",{updates:progress(key),request:{
        job:key,lookup:source,git:source==="git",question:query.slice(0,500),topics
      }});
      if(job.current!==key)return;
-     setHits(result.sources);
+     setHits(result.sources);setStatus(label("Trechos encontrados","Excerpts found")+" · "+result.sources.length);
      if(result.failed.length)setError(result.failed.join(", ")+label(" indisponível"," unavailable"));
      else if(!result.sources.length)setError(label("Nenhum trecho encontrado","No matching excerpts"));
    }catch(e){if(job.current===key)setError(String(e))}
-   finally{if(job.current===key)job.current="";if(session===active.current&&!job.current)setBusy(false)}
+   finally{if(job.current===key)job.current="";if(session===active.current&&!job.current){setBusy(false);setStatus("")}}
  }
  async function ask(q:string,delta?:ReturnType<typeof pendingSpeech>){
    if(job.current)return;
@@ -103,7 +117,7 @@ export function Assistant({id,pt,transcript,notes,suggest,finish,jump,elapsed,tu
        .map((f:{at:number;text:string;description?:string})=>[f.at,f.text,f.description||""]);
      const sources=q&&history?await invoke<[string,string][]>("references",{id,question:q}):[];
      if(job.current!==key){if(active.current===session)finish?.();return;}
-     const response=await invoke<Result>("assistant",{request:{job:key,model,git:!!q&&git,mcp:!!q&&mcp,categories:q?categories:[],collectDocuments:!q&&context,sources:q?[...sources,...docs]:context?[...sections,...docs]:[],recent:q?data.chat.slice(-4):[],question:q,transcript:delta?.text??transcript,notes,screens,items:q?data.items.filter(item=>!item.hidden&&!item.superseded):[],language:pt?"Portuguese":"English",agenda:data.agenda,glossary:data.glossary}});
+     const response=await invoke<Result>("assistant",{updates:progress(key),request:{job:key,model,git:!!q&&git,mcp:!!q&&mcp,categories:q?categories:[],collectDocuments:!q&&context,sources:q?[...sources,...docs]:context?[...sections,...docs]:[],recent:q?data.chat.slice(-4):[],question:q,transcript:delta?.text??transcript,notes,screens,items:q?data.items.filter(item=>!item.hidden&&!item.superseded):[],language:pt?"Portuguese":"English",agenda:data.agenda,glossary:data.glossary}});
      if(active.current!==session)return;
      if(job.current!==key){finish?.();return;}
      if(q){
@@ -127,6 +141,7 @@ export function Assistant({id,pt,transcript,notes,suggest,finish,jump,elapsed,tu
      finish?.();
    }catch(e){
      if(active.current===session){
+       setStatus("");
        if(delta){
          setAuto(false);batch.current=undefined;
          await save({...data,background:false,reviewModel:undefined});
@@ -197,7 +212,7 @@ export function Assistant({id,pt,transcript,notes,suggest,finish,jump,elapsed,tu
    ].filter(Boolean).join("\n\n");
    try{await invoke("report",{content,open:openReport})}catch(e){setError(String(e))}
  }
- if(finish)return <button disabled={!busy} onClick={cancel}>{label("Interromper revisão","Stop review")}</button>;
+ if(finish)return <><small role="status">{status}</small><button disabled={!busy} onClick={cancel}>{label("Interromper revisão","Stop review")}</button></>;
  return <>
  {ending&&<aside role="status">{remaining===0?label("Tempo previsto encerrado","Planned time reached"):remaining+label(" min restantes"," min left")} · {left.length} {label("assuntos restantes","topics remaining")} · {pending.length} {label("itens em aberto","open items")}</aside>}
  <details className="assistant">
@@ -206,7 +221,7 @@ export function Assistant({id,pt,transcript,notes,suggest,finish,jump,elapsed,tu
    <fieldset disabled={!loaded||busy} className="fields">
     <label><input type="checkbox" checked={openReport} onChange={e=>setOpenReport(e.target.checked)}/>{label("Abrir relatório após salvar","Open report after saving")}</label>
     <button onClick={exportMeeting}>{label("Exportar relatório HTML","Export HTML report")}</button>
-    <button onClick={()=>invoke<string[]>("assistant",{request:{listModels:true}}).then(setModels).catch(e=>setError(String(e)))}>{label("Listar modelos do Ollama","List Ollama models")}</button>
+    <button onClick={()=>invoke<string[]>("assistant",{updates:new Channel(),request:{listModels:true}}).then(setModels).catch(e=>setError(String(e)))}>{label("Listar modelos do Ollama","List Ollama models")}</button>
     <datalist id={"models-"+id}>{models.map(m=><option key={m} value={m}/>)}</datalist>
     <label>{label("Modelo","Model")}<input list={"models-"+id} value={model} disabled={auto} onChange={e=>setModel(e.target.value)}/></label>
     <label>{label("Pauta","Agenda")}<textarea value={data.agenda} onChange={e=>setData({...data,agenda:e.target.value})} onBlur={()=>save(data)}/></label>

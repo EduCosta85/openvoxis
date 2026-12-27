@@ -161,7 +161,12 @@ def meeting_evidence(data):
                     remaining -= len(value)
 
 
-def respond(data, generate=run):
+def report_step(stage, position=0, total=0):
+    print("OV_PROGRESS " + json.dumps(dict(stage=stage, position=position, total=total)),
+          file=sys.stderr, flush=True)
+
+
+def respond(data, generate=run, progress=None):
     transcript = data["transcript"]
     if not transcript.strip():
         raise ValueError("A transcript is required")
@@ -174,7 +179,9 @@ def respond(data, generate=run):
         result["consulted"] = [name for name,_ in selected]
     evidence = [(name, text) for name, text in meeting_evidence(data) if text.strip()] if question else []
     seen = set()
-    for source, part in chunks:
+    for index, (source, part) in enumerate(chunks, 1):
+        if progress:
+            progress("answer" if question else "review", index, len(chunks))
         task = ('Answer the question if supported. JSON {"answer":"","quote":""}. '
                 'Leave both empty when there is no evidence.' if question else
                 'Extract up to 12 distinct items. Use decision for agreements, task for commitments, question for open questions. Never repeat an item. '
@@ -224,7 +231,7 @@ def respond(data, generate=run):
 if __name__ == "__main__":
     data = json.load(sys.stdin.buffer)
     if data.get("lookup"):
-        print(json.dumps(lookup_topics(data)))
+        print(json.dumps(lookup_topics(data, report_step)))
     elif data.get("metadata") and not (data.get("listModels") and data.get("provider")=="ollama"):
         print(json.dumps(metadata(data, run)))
     elif data.get("listModels"):
@@ -233,5 +240,7 @@ if __name__ == "__main__":
         print(json.dumps([m["name"] for m in json.loads(client.getresponse().read())["models"]
                           if not m.get("remote_host") and "cloud" not in m["name"].lower()]))
     else:
+        if data.get("root") or data.get("mcp") or data.get("categories"):
+            report_step("sources")
         status = attach_sources(data) if "attach_sources" in globals() else {}
-        print(json.dumps({**respond(data), **status}))
+        print(json.dumps({**respond(data, progress=report_step), **status}))

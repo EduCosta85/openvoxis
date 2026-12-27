@@ -441,31 +441,50 @@ function Tracks({raw,profiles,refresh,row,pt,update,locked,remove,reviewing}:{ra
   const [at,setAt]=useState(0);
   const [playing,setPlaying]=useState(false);
   const anchor = useRef(0);
+  const linked=useRef(false);
+  const playback=useRef(0);
   function pause(){
+    ++playback.current;
+    linked.current=false;
     for(const player of players.current) player?.pause();
     setPlaying(false);
   }
   async function play(from:number){
-    const audio = players.current.filter(Boolean);
-    if (!audio.length) return;
-    anchor.current = audio.reduce((longest,p,i)=>
-      (p.duration || 0) > (audio[longest].duration || 0) ? i : longest,0);
-    try {
-      await Promise.all(audio.map(async p=>{
-        if (Number.isFinite(p.duration) && p.duration<=from) return;
-        p.currentTime=from;
-        await p.play();
-      }));
-      setPlaying(true);
-    } catch(e) {
-      pause();
-      setMessage(String(e));
+    if(!Number.isFinite(from)||from<0)return;
+    const audio=players.current.filter(Boolean);
+    if(!audio.length)return;
+    const ready=audio.filter(p=>!Number.isFinite(p.duration)||p.duration>from);
+    if(!ready.length){
+      pause();setAt(0);
+      setMessage(pt?"O áudio termina antes deste ponto.":"Audio ends before this point.");
+      return;
     }
+    const generation=++playback.current;
+    linked.current=true;
+    setMessage("");
+    for(const p of audio)if(!ready.includes(p))p.pause();
+    const longest=ready.reduce((a,b)=>(b.duration||0)>(a.duration||0)?b:a);
+    anchor.current=players.current.indexOf(longest);
+    setAt(from);
+    setPlaying(true);
+    try {
+      await Promise.all(ready.map(p=>{
+        p.currentTime=from;
+        return p.play();
+      }));
+    } catch(e) {
+      if(generation===playback.current){pause();setMessage(String(e))}
+    }
+  }
+  function ended(){
+    const remaining=players.current.findIndex(p=>p&&!p.paused&&!p.ended);
+    if(remaining>=0){anchor.current=remaining;return}
+    linked.current=false;setPlaying(false);setAt(0);
   }
   function follow(source:HTMLAudioElement,index:number){
     if (index!==anchor.current) return;
     setAt(source.currentTime);
-    if (!playing || source.paused) return;
+    if (!linked.current || source.paused) return;
     players.current.forEach(p=>{
       if (p && p!==source && !p.paused && Math.abs(p.currentTime-source.currentTime)>0.15)
         p.currentTime=source.currentTime;
@@ -498,6 +517,13 @@ function Tracks({raw,profiles,refresh,row,pt,update,locked,remove,reviewing}:{ra
   },[]);
   const blocks=useMemo(()=>groupTurns(moments,limit),[moments,limit]);
   const current=currentSpeech(moments,at);
+  const [followSpeech,setFollowSpeech]=useState(false);
+  const timelinePanel=useRef<HTMLElement>(null);
+  useEffect(()=>{
+    if(!playing||!followSpeech||current<0)return;
+    const line=timelinePanel.current?.querySelector('[aria-current="time"]');
+    line?.scrollIntoView?.({block:"nearest"});
+  },[playing,followSpeech,current]);
   const [find,setFind]=useState("");
   const noteField=useRef<HTMLTextAreaElement>(null);
   function annotate(seconds:number){
@@ -554,9 +580,9 @@ function Tracks({raw,profiles,refresh,row,pt,update,locked,remove,reviewing}:{ra
       <button onClick={()=>invoke("reveal",{id,track:path.endsWith("mic.wav")?"mic":"system"}).catch(e=>setMessage(String(e)))}>{pt?"Mostrar arquivo":"Reveal file"}</button>
       <audio controls preload="metadata" ref={el=>{if(el)players.current[index]=el}}
         onTimeUpdate={e=>follow(e.currentTarget,index)}
-        onPlay={()=>{if(!playing)anchor.current=index}}
-        onPause={e=>{if(playing && !e.currentTarget.ended)pause()}}
-        onEnded={()=>{if(players.current.every(p=>p.paused)){setPlaying(false);setAt(0)}}}
+        onPlay={()=>{if(!linked.current)anchor.current=index}}
+        onPause={e=>{if(linked.current&&index===anchor.current&&e.currentTarget.paused&&!e.currentTarget.ended)pause()}}
+        onEnded={ended}
         src={convertFileSrc(path)}/>
     </label>)}
     {!!paths.length&&!pending&&!locked&&<Retention key={id+"-"+row.transcript.length} id={id} pt={pt} onDeleted={()=>{pause();players.current=[];setPaths([])}}/>}
@@ -597,8 +623,9 @@ function Tracks({raw,profiles,refresh,row,pt,update,locked,remove,reviewing}:{ra
         {pt?"Copiar transcrição":"Copy transcript"}
       </button>
     </>}
-    {!!moments.length&&<section>
+    {!!moments.length&&<section ref={timelinePanel}>
       <h3>{pt?"Linha do tempo":"Timeline"}</h3>
+      {!!paths.length&&<label><input type="checkbox" checked={followSpeech} onChange={e=>setFollowSpeech(e.target.checked)}/>{pt?"Acompanhar a fala durante a reprodução":"Scroll to current speech during playback"}</label>}
       <input type="search" placeholder={pt?"Buscar nas falas, notas e telas":"Find speech, notes and screens"} value={find} onChange={e=>setFind(e.target.value)}/>
       <label>{pt?"Falas por bloco":"Utterances per block"} <select value={limit} onChange={e=>{setLimit(Number(e.target.value));localStorage.setItem("turn-limit",e.target.value)}}>
         {[...new Set([1,3,6,10,15,limit])].sort((a,b)=>a-b).map(n=><option key={n}>{n}</option>)}

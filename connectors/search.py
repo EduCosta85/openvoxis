@@ -296,9 +296,11 @@ def lookup_context(request):
     return {"sources": [(name[:200], body[:2400]) for name, body in data["sources"][:8]], **status}
 
 
-def lookup_topics(request):
+def lookup_topics(request, progress=None):
     """Run only distinct, explicitly selected topics in a single cancellable job."""
     if "topics" not in request:
+        if progress:
+            progress("lookup", 1, 1)
         return lookup_context(request)
     raw = request["topics"]
     if not isinstance(raw, list) or not 1 <= len(raw) <= 8 or any(
@@ -306,7 +308,10 @@ def lookup_topics(request):
         raise ValueError("Choose one to eight topics of up to 500 characters")
     result = {"sources": [], "failed": [], "counts": {}}
     seen = set()
-    for topic in dict.fromkeys(q.strip() for q in raw):
+    topics = list(dict.fromkeys(q.strip() for q in raw))
+    for index, topic in enumerate(topics, 1):
+        if progress:
+            progress("lookup", index, len(topics))
         single = lookup_context({"lookup": request["lookup"], "root": request.get("root"), "question": topic})
         result["failed"].extend(f"{name} · {topic[:80]}" for name in single["failed"])
         result["counts"][topic] = len(single["sources"])
