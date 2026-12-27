@@ -45,3 +45,7 @@ jobs:
             [void][System.Management.Automation.Language.Parser]::ParseFile($file.FullName, [ref]$tokens, [ref]$errors)
             if ($errors.Count) { throw ($errors | Out-String) }
           }
+      - name: Exercise native playback and review cancellation in a test-only build
+        env:
+          RUNNER_ENVIRONMENT: ${{ runner.environment }}
+        run: uv run --locked --all-packages --extra cpu python tests/native_playback.py
