@@ -13,6 +13,9 @@ async function until(test, message){
 }
 
 async function run(){
+  const sessions=await window.__TAURI_INTERNALS__.invoke("sessions",{action:"list"});
+  if(!sessions.some(s=>s.id===id))return;
+  await extra("stage","driver ready");
   await until(()=>document.body.innerText.includes("OV synthetic QA"),"Fixture missing");
   await extra("stage","loaded");
   const rows=document.querySelectorAll("article + details");

@@ -21,18 +21,28 @@ KEY = "91d993ce-571b-4383-813a-c408112e1737"
 
 
 def build(root, identifier):
-    frontend = root / "frontend"
-    shutil.copytree("apps/desktop/dist", frontend)
-    entry, = (frontend / "assets").glob("index-*.js")
-    driver = Path("tests/native_playback.js").read_text(encoding="utf8")
-    with entry.open("a", encoding="utf8") as script:
-        script.write("\n;(()=>{\n"+driver+"\n})();\n")
-    config = root / "test.json"
-    config.write_text(json.dumps({"identifier": identifier,
-        "build": {"frontendDist": str(frontend), "beforeBuildCommand": ""}}), encoding="utf8")
-    subprocess.run([shutil.which("pnpm"), "--filter", "@openvoxis/desktop", "tauri", "build",
-                    "--no-bundle", "--config", str(config)], check=True)
-    return Path("target/release/openvoxis" + (".exe" if sys.platform == "win32" else "")).resolve()
+    # Keep the frontend beside src-tauri. Windows runners may use a different
+    # drive for RUNNER_TEMP. Supply the same relative path as desktop builds.
+    with tempfile.TemporaryDirectory(dir="apps/desktop") as staging:
+        frontend = Path(staging).resolve() / "frontend"
+        shutil.copytree("apps/desktop/dist", frontend)
+        entry, = (frontend / "assets").glob("index-*.js")
+        driver = Path("tests/native_playback.js").read_text(encoding="utf8")
+        with entry.open("a", encoding="utf8") as script:
+            script.write("\n;(()=>{\n"+driver+"\n})();\n")
+        config = root / "test.json"
+        config.write_text(json.dumps({"identifier": identifier,
+            "build": {"frontendDist": "../"+frontend.parent.name+"/frontend",
+                      "beforeBuildCommand": ""}}), encoding="utf8")
+        bundle = "nsis" if sys.platform == "win32" else "app"
+        subprocess.run([shutil.which("pnpm"), "--filter", "@openvoxis/desktop", "tauri", "build",
+                        "--bundles", bundle, "--config", str(config)], check=True)
+    if sys.platform == "win32":
+        installer, = Path("target/release/bundle/nsis").glob("*.exe")
+        target = root / "OpenVoxis"
+        subprocess.run([str(installer.resolve()), "/S", f"/D={target}"], check=True, timeout=150)
+        return target / "openvoxis.exe"
+    return Path("target/release/bundle/macos/OpenVoxis.app/Contents/MacOS/openvoxis").resolve()
 
 
 def make_tracks(folder, compact):
@@ -116,7 +126,7 @@ def main():
     if os.getenv("RUNNER_ENVIRONMENT") != "github-hosted" or os.getenv("GITHUB_ACTIONS") != "true":
         raise RuntimeError("Use a disposable GitHub-hosted runner")
     with tempfile.TemporaryDirectory(dir=os.environ["RUNNER_TEMP"]) as folder:
-        identifier="io.github.educosta85.qa"+uuid.uuid4().hex
+        identifier="io.github.educosta85.qa"+uuid.uuid4().hex[:6]
         binary=build(Path(folder),identifier)
         base=Path(os.environ["APPDATA"]) if sys.platform=="win32" else Path.home()/"Library/Application Support"
         db=base/identifier/"demo.sqlite"
