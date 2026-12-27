@@ -84,7 +84,7 @@ def verify(binary, db, env, compact):
     def read(key):
         with closing(sqlite3.connect(db)) as conn:
             row=conn.execute("SELECT value FROM extras WHERE id=? AND key=?",(KEY,key)).fetchone()
-        return json.loads(row[0]) if row and key=="probe" else row
+        return json.loads(row[0]) if row and key in ("probe","assistant") else row
 
     def ready():
         result=read("probe")
