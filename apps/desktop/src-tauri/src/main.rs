@@ -161,12 +161,17 @@ fn tracks(app: State<App>, id: String) -> Vec<String> {
         .2
         .lock()
         .is_ok_and(|state| state.as_ref().is_some_and(|(current, _)| current == &id));
-    ["mic.wav", "system.wav"]
+    let dir = app.3.join(&id);
+    if dir.is_symlink() {
+        return vec![];
+    }
+    ["mic.wav", "system.wav", "system.m4a"]
         .iter()
         .map(|name| app.3.join(&id).join(name))
         .filter(|p| {
-            p.metadata()
-                .is_ok_and(|m| m.is_file() && (running || m.len() > 44))
+            !p.is_symlink()
+                && p.metadata()
+                    .is_ok_and(|m| m.is_file() && (running || m.len() > 44))
         })
         .map(|p| p.to_string_lossy().into_owned())
         .collect()
@@ -578,33 +583,36 @@ async fn assistant(
     let python = models::python(app.3.parent().ok_or("Missing data directory")?)?;
     tauri::async_runtime::spawn_blocking(move || {
         job.check()?;
+        // Keep the growing bundle out of Windows' command-line length limit.
+        // Only compile the fixed byte prefix embedded at build time. The rest is JSON.
+        const BUNDLE: &str = concat!(
+            include_str!("../../../../connectors/search.py"),
+            "\n",
+            include_str!("../../../../workers/assistant/metadata.py"),
+            "\n",
+            include_str!("../../../../workers/assistant/local.py")
+        );
+        let loader = format!(
+            "import sys; exec(compile(sys.stdin.buffer.read({}), '<assistant>', 'exec'))",
+            BUNDLE.len()
+        );
         let mut child = Command::new(python)
-            .args([
-                "-I",
-                "-c",
-                concat!(
-                    include_str!("../../../../connectors/search.py"),
-                    "\n",
-                    include_str!("../../../../workers/assistant/metadata.py"),
-                    "\n",
-                    include_str!("../../../../workers/assistant/local.py")
-                ),
-            ])
+            .args(["-I", "-X", "utf8", "-c", &loader])
             .stdin(Stdio::piped())
             .stdout(Stdio::piped())
             .stderr(Stdio::piped())
             .spawn()
             .map_err(|e| e.to_string())?;
-        if let Err(e) = child
-            .stdin
-            .take()
-            .unwrap()
-            .write_all(request.to_string().as_bytes())
+        let mut input = child.stdin.take().unwrap();
+        if let Err(e) = input
+            .write_all(BUNDLE.as_bytes())
+            .and_then(|_| input.write_all(request.to_string().as_bytes()))
         {
             let _ = child.kill();
             let _ = child.wait();
             return Err(e.to_string());
         }
+        drop(input);
         let output = job.wait(child)?;
         if !output.status.success() {
             return Err(String::from_utf8_lossy(&output.stderr)
@@ -829,7 +837,7 @@ fn covers_tracks(expected: &str, paths: &[String]) -> bool {
     match expected {
         "both" => has("mic.wav") && has("system.wav"),
         "mic" => has("mic.wav"),
-        "system" => has("system.wav"),
+        "system" => has("system.wav") || has("system.m4a"),
         "" => !paths.is_empty(), // Legacy sessions and imported media
         _ => false,
     }

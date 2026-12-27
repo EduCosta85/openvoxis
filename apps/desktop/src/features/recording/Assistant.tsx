@@ -28,6 +28,10 @@ export function Assistant({id,pt,transcript,notes,suggest,finish,jump,elapsed,tu
  const [history,setHistory]=useState(false);
  const [models,setModels]=useState<string[]>([]);
  const [available,setAvailable]=useState<Record<string,boolean>>({});
+ const contextPanel=useRef<HTMLDetailsElement>(null);
+ const queryInput=useRef<HTMLInputElement>(null);
+ const [selection,setSelection]=useState<string[]>([]);
+ const [sections,setSections]=useState<[string,string][]>([]);
  const [topic,setTopic]=useState("");
  const [source,setSource]=useState("git");
  const [hits,setHits]=useState<[string,string][]>([]);
@@ -47,7 +51,7 @@ export function Assistant({id,pt,transcript,notes,suggest,finish,jump,elapsed,tu
  useEffect(()=>{
    const session=++active.current;
    attempted.current=false;batch.current=undefined;processed.current=new Map();
-   setLoaded(false);setData(initial);setDocs([]);setContext(false);setHits([]);setSource("git");setTopic("");setMcp(false);setCategories([]);setGit(false);setHistory(false);
+   setSelection([]);setSections([]);setLoaded(false);setData(initial);setDocs([]);setContext(false);setHits([]);setSource("git");setTopic("");setMcp(false);setCategories([]);setGit(false);setHistory(false);
    setStatus("");setQuestion("");setProposal(undefined);setAuto(false);setBusy(false);
    invoke<string>("extra",{id,key:"assistant"}).then(s=>{
      if(session!==active.current)return;
@@ -68,15 +72,16 @@ export function Assistant({id,pt,transcript,notes,suggest,finish,jump,elapsed,tu
    try{await invoke("extra",{id,key:"assistant",value:JSON.stringify(next)})}
    catch(e){if(finish||strict)throw e;setError(String(e))}
  }
- async function lookup(){
-   if(job.current||!topic.trim())return;
+ async function lookup(topics?:string[]){
+   const query=topics?.[0]??topic.trim();
+   if(job.current||!query)return;
    const session=active.current;
    const key=crypto.randomUUID();
    job.current=key;
    setBusy(true);setError("");setStatus("");setHits([]);
    try{
      const result=await invoke<{sources:[string,string][];failed:string[]}>("assistant",{request:{
-       job:key,lookup:source,git:source==="git",question:topic.trim().slice(0,500)
+       job:key,lookup:source,git:source==="git",question:query.slice(0,500),topics
      }});
      if(job.current!==key)return;
      setHits(result.sources);
@@ -98,7 +103,7 @@ export function Assistant({id,pt,transcript,notes,suggest,finish,jump,elapsed,tu
        .map((f:{at:number;text:string;description?:string})=>[f.at,f.text,f.description||""]);
      const sources=q&&history?await invoke<[string,string][]>("references",{id,question:q}):[];
      if(job.current!==key){if(active.current===session)finish?.();return;}
-     const response=await invoke<Result>("assistant",{request:{job:key,model,git:!!q&&git,mcp:!!q&&mcp,categories:q?categories:[],collectDocuments:!q&&context,sources:q?[...sources,...docs]:context?docs:[],question:q,transcript:delta?.text??transcript,notes,screens,items:q?data.items.filter(item=>!item.hidden&&!item.superseded):[],language:pt?"Portuguese":"English",agenda:data.agenda,glossary:data.glossary}});
+     const response=await invoke<Result>("assistant",{request:{job:key,model,git:!!q&&git,mcp:!!q&&mcp,categories:q?categories:[],collectDocuments:!q&&context,sources:q?[...sources,...docs]:context?[...sections,...docs]:[],recent:q?data.chat.slice(-4):[],question:q,transcript:delta?.text??transcript,notes,screens,items:q?data.items.filter(item=>!item.hidden&&!item.superseded):[],language:pt?"Portuguese":"English",agenda:data.agenda,glossary:data.glossary}});
      if(active.current!==session)return;
      if(job.current!==key){finish?.();return;}
      if(q){
@@ -180,6 +185,7 @@ export function Assistant({id,pt,transcript,notes,suggest,finish,jump,elapsed,tu
  const [onlyOpen,setOnlyOpen]=useState(false);
  const [openReport,setOpenReport]=useState(false);
  const cards=agendaCards(data.agenda);
+ const chosen=cards.filter(c=>selection.includes(c));
  const left=cards.filter(card=>!data.covered?.includes(card));
  const pending=data.items.filter(x=>!x.hidden&&!x.superseded&&!x.done);
  const remaining=remainingMinutes(data.minutes,elapsed);
@@ -208,21 +214,32 @@ export function Assistant({id,pt,transcript,notes,suggest,finish,jump,elapsed,tu
       <summary>{label("Assuntos tratados","Covered topics")} · {cards.length-left.length}/{cards.length}</summary>
       {cards.map(card=><label key={card}><input type="checkbox" checked={!left.includes(card)} onChange={e=>void save({...data,covered:cards.filter(c=>c===card?e.target.checked:!left.includes(c))})}/>{card}</label>)}
     </details>}
-    <details onToggle={e=>{if(e.currentTarget.open)void invoke<Record<string,boolean>>("configured_sources").then(setAvailable).catch(e=>setError(String(e)))}}>
+    <details ref={contextPanel} onToggle={e=>{if(e.currentTarget.open)void invoke<Record<string,boolean>>("configured_sources").then(setAvailable).catch(e=>setError(String(e)))}}>
       <summary>{label("Preparar contexto pela pauta","Prepare context from the agenda")}</summary>
-      <p>{label("Somente o texto abaixo vai para a fonte escolhida. Revise os trechos antes de adicioná-los ao contexto local.","Only the text below goes to the selected source. Review excerpts before adding them to local context.")}</p>
-      {data.agenda.split("\n").map(line=>line.trim()).filter(Boolean).slice(0,20).map((line,i)=>
-        <button key={i} type="button" onClick={()=>{setTopic(line.slice(0,500));setHits([])}}>{line.slice(0,80)}</button>)}
-      <label>{label("Consulta","Lookup text")}<input maxLength={500} value={topic} onChange={e=>{setTopic(e.target.value);setHits([])}}/></label>
+      <p>{label("Envie apenas a consulta digitada ou os tópicos marcados à fonte escolhida. Revise os trechos antes de adicioná-los.","Send only the typed query or checked topics to the selected source. Review excerpts before adding them.")}</p>
+      {cards.map(line=><div key={line}><label><input type="checkbox" checked={chosen.includes(line)}
+        disabled={line.length>500||(!chosen.includes(line)&&chosen.length>=8)}
+        onChange={e=>{setSelection(e.target.checked?[...chosen,line]:chosen.filter(c=>c!==line));setHits([])}}/>{line}
+        {line.length>500&&label(" (reduza para 500 caracteres)"," (shorten to 500 characters)")}</label>
+        <button type="button" onClick={()=>{setTopic(line.slice(0,500));setHits([]);queryInput.current?.focus()}}>{label("Editar consulta","Edit lookup")}</button></div>)}
+      <label>{label("Consulta","Lookup text")}<input ref={queryInput} maxLength={500} value={topic} onChange={e=>{setTopic(e.target.value);setHits([])}}/></label>
       <label>{label("Fonte","Source")}<select value={source} onChange={e=>{setSource(e.target.value);setHits([])}}>
         <option value="git">Git</option><option value="mcp">MCP HTTP</option>
         <option value="sections">{label("Seções da base de conhecimento local","Local knowledge sections")}</option>
         {["cards","documents","events"].map(k=><option key={k} value={k}>MCP stdio · {k}</option>)}
       </select></label>
       {available[source]===false&&<small>{label("Fonte não configurada. Confira","Source not configured. Check")} {source==="sections"?"OPENVOXIS_SECTIONS_PORT":source==="mcp"?"OPENVOXIS_MCP_PORT":"OPENVOXIS_MCP_STDIO"}</small>}
-      <button type="button" disabled={!topic.trim()||available[source]===false} onClick={lookup}>{label("Consultar uma vez","Look up once")}</button>
+      <button type="button" disabled={!topic.trim()||available[source]===false} onClick={()=>lookup()}>{label("Consultar uma vez","Look up once")}</button>
+      {!!cards.length&&<button type="button" disabled={!chosen.length||available[source]===false} onClick={()=>lookup(chosen)}>
+        {label("Consultar tópicos marcados","Look up checked topics")} · {chosen.length}/8</button>}
       {hits.map(([name,body],i)=><details key={i}><summary>{name}</summary><p>{body}</p>
-        <button type="button" disabled={docs.some(d=>d[1]===body)||docs.length>=64} onClick={()=>{setDocs([...docs,[name,body]]);setContext(false)}}>{label("Adicionar ao chat e disponibilizar para coleta","Add to chat and make available for collection")}</button></details>)}
+        <button type="button" disabled={[...sections,...docs].some(d=>d[1]===body)||docs.length+sections.length>=64} onClick={()=>{
+          if(source==="sections")setSections([...sections,[name,body]]);
+          else setDocs([...docs,[name,body]]);
+          setContext(false);
+        }}>{source==="sections"?label("Disponibilizar somente para coleta","Make available only for collection"):label("Adicionar ao chat e disponibilizar para coleta","Add to chat and make available for collection")}</button>
+        <button onClick={()=>setHits(hits.filter((_,j)=>j!==i))}>{label("Dispensar cartão","Dismiss card")}</button>
+      </details>)}
     </details>
     <label>{label("Glossário","Glossary")}<input value={data.glossary} onChange={e=>setData({...data,glossary:e.target.value})} onBlur={()=>save(data)}/></label>
     {!suggest&&<label><input type="checkbox" checked={auto} disabled={!model} onChange={e=>{
@@ -245,6 +262,11 @@ export function Assistant({id,pt,transcript,notes,suggest,finish,jump,elapsed,tu
       {evidence(x.quote)}
       <button aria-pressed={!!x.confirmed} onClick={()=>edit(i,{confirmed:!x.confirmed})}>{x.confirmed?label("Confirmado ✓","Confirmed ✓"):label("Confirmar","Confirm")}</button>
       <button onClick={()=>setQuestion(label("Qual é o contexto de ","What is the context of ")+x.text+"?")}>{label("Preparar pergunta","Prepare question")}</button>
+      <button onClick={()=>{
+        setTopic(x.text.slice(0,500));setHits([]);setSelection([]);
+        if(contextPanel.current)contextPanel.current.open=true;
+        queryInput.current?.focus();
+      }}>{label("Preparar busca de contexto","Prepare context lookup")}</button>
       {suggest&&!transcript.includes(x.quote)&&<small>{label("Confira a citação. Ela mudou na transcrição final.","Check this quote against the final transcript.")}</small>}
       <button onClick={()=>edit(i,{done:!x.done})}>{x.done?label("Reabrir","Reopen"):label("Resolver","Resolve")}</button>
       <button onClick={()=>edit(i,{hidden:true})}>{label("Descartar","Dismiss")}</button>
@@ -259,7 +281,8 @@ export function Assistant({id,pt,transcript,notes,suggest,finish,jump,elapsed,tu
     {data.chat.map((x,i)=><div key={i}><b>{x.question}</b><p>{x.answer}</p><blockquote>{x.quote}</blockquote>{x.source==="Meeting"&&evidence(x.quote)}<small>{x.model} · {x.source}</small></div>)}
     <label><input type="checkbox" checked={history} onChange={e=>setHistory(e.target.checked)}/>{label("Consultar outras reuniões locais","Search other local meetings")}</label>
     <button onClick={()=>invoke<[string,string][]>("documents").then(files=>{setContext(false);setDocs(files)}).catch(e=>setError(String(e)))}>{label("Selecionar documentos locais","Select local documents")}</button>
-    {!!docs.length&&<label><input type="checkbox" checked={context} onChange={e=>setContext(e.target.checked)}/>{label("Usar trechos destes documentos na coleta local, inclusive automática, enquanto esta reunião estiver aberta","Use excerpts from these documents during local collection, including automatic collection, while this meeting is open")}</label>}
+    {sections.map(([name],i)=><button key={i} onClick={()=>{setContext(false);setSections(sections.filter((_,j)=>j!==i))}}>{label("Remover da coleta","Remove from collection")} · {name}</button>)}
+    {!!(docs.length+sections.length)&&<label><input type="checkbox" checked={context} onChange={e=>setContext(e.target.checked)}/>{label("Usar trechos destes documentos na coleta local, inclusive automática, enquanto esta reunião estiver aberta","Use excerpts from these documents during local collection, including automatic collection, while this meeting is open")}</label>}
     {!!docs.length&&<button onClick={()=>{setContext(false);setDocs([])}}>{label("Remover","Remove")} · {docs.map(d=>d[0]).join(", ")}</button>}
     <label><input type="checkbox" checked={git} onChange={e=>setGit(e.target.checked)}/>{label("Escolher repositório Git para esta pergunta","Choose Git repository for this question")}</label>
     <label><input type="checkbox" checked={mcp} onChange={e=>setMcp(e.target.checked)}/>{label("Enviar esta pergunta ao servidor MCP local","Send this question to the local MCP server")}</label>

@@ -113,3 +113,22 @@ for line in sys.stdin:
         self.assertEqual(result["sources"],[("Plan","Release")]*8)
         reply.status=302
         self.assertEqual(lookup_context(dict(question="topic",lookup="sections"))["failed"],["Sections"])
+
+
+class AgendaLookup(unittest.TestCase):
+    def test_explicit_topics_only_and_partial_failure(self):
+        from connectors.search import lookup_topics
+        with patch("connectors.search.sections", side_effect=[[("Policy","Details")], OSError(), [("Other","Details")]]) as search:
+            result = lookup_topics(dict(lookup="sections", topics=["One","Two","One","Three"],
+                                        transcript="private", question="private", agenda="private"))
+            self.assertEqual([call.args for call in search.call_args_list], [("One",), ("Two",), ("Three",)])
+            self.assertEqual(result["sources"], [("Policy · One","Details")])
+            self.assertEqual(result["failed"], ["Sections · Two"])
+
+    def test_bad_batch_rejected_before_first_request(self):
+        from connectors.search import lookup_topics
+        with patch("connectors.search.sections") as search:
+            for topics in ([], ["go"] * 9, ["valid"," "], ["x"*501], "private"):
+                with self.assertRaises(ValueError):
+                    lookup_topics(dict(lookup="sections", topics=topics))
+            search.assert_not_called()

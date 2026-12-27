@@ -80,7 +80,7 @@ class Voices:
         np = self.np
         if end - start < 1:
             return path.stem
-        with wave.open(str(path), "rb") as wav:
+        with (path.pcm() if hasattr(path, "pcm") else wave.open(str(path), "rb")) as wav:
             wav.setpos(int(start * 48000))
             raw = wav.readframes(int(min(end - start, 8) * 48000))
         audio = np.frombuffer(raw, dtype="<i2").astype("float32") / 32768

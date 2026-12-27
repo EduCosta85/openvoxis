@@ -24,6 +24,7 @@
         "scope": [
           "$APPDATA/meetings/*/mic.wav",
           "$APPDATA/meetings/*/system.wav",
+          "$APPDATA/meetings/*/system.m4a",
           "$APPDATA/meetings/*/screen-*.png"
         ]
       }

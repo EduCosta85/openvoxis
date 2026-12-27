@@ -10,6 +10,38 @@ from transcribe import language_for, audio_parts, decode_parts
 
 
 class DecodeAudio(unittest.TestCase):
+    def test_compact_import_nested_voice_sample_and_cleanup(self):
+        import av
+        import numpy as np
+        from transcribe import prepared_track
+        with tempfile.TemporaryDirectory() as tmp:
+            path = Path(tmp) / "system.m4a"
+            with av.open(str(path), "w", format="mp4") as container:
+                audio = container.add_stream("aac", rate=48000)
+                audio.layout = "mono"
+                values = (np.sin(np.arange(48000*4)*0.05)*10000).astype("int16")
+                frame = av.AudioFrame.from_ndarray(values.reshape(1,-1), format="s16", layout="mono")
+                frame.sample_rate = 48000
+                for packet in audio.encode(frame) + audio.encode(None):
+                    container.mux(packet)
+            original = path.read_bytes()
+            with prepared_track(path) as track:
+                self.assertEqual(track.stem, "system")
+                with track.pcm() as reader:
+                    reader.readframes(48000)
+                    with track.pcm() as sample:
+                        sample.setpos(48000)
+                        expected = sample.readframes(4800)
+                    self.assertEqual(reader.readframes(4800), expected)
+                model = Mock()
+                model.detect_language.return_value = ("pt", 0.98, [])
+                self.assertEqual(language_for(model, track, None), "pt")
+                self.assertGreaterEqual(next(audio_parts(track))[2], 3.99)
+            self.assertTrue(track.stream.closed)
+            self.assertEqual(path.read_bytes(), original)
+            self.assertEqual(list(Path(tmp).iterdir()), [path])
+
+
     def test_preview_excludes_long_silence_and_clipped_audio(self):
         import numpy as np
         import runpy

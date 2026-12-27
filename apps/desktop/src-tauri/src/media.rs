@@ -45,7 +45,7 @@ fn lines(v: &Value) -> Result<String, String> {
         .map(|l| l.join("\n"))
 }
 
-fn convert(input: &Path, out: &Path, job: &jobs::Job) -> Result<i64, String> {
+pub(super) fn convert(input: &Path, out: &Path, job: &jobs::Job) -> Result<i64, String> {
     if !input.is_file() || input.is_symlink() {
         return Err("Expected regular media file".into());
     }
@@ -53,7 +53,9 @@ fn convert(input: &Path, out: &Path, job: &jobs::Job) -> Result<i64, String> {
     if job.cancelled() {
         return Err("Cancelled".into());
     }
-    let child = Command::new(cmd)
+    let compact = out.extension().is_some_and(|x| x == "m4a");
+    let mut command = Command::new(cmd);
+    command
         .args([
             "-nostdin",
             "-n",
@@ -64,16 +66,25 @@ fn convert(input: &Path, out: &Path, job: &jobs::Job) -> Result<i64, String> {
             "-i",
         ])
         .arg(input)
-        .args([
-            "-map",
-            "0:a:0",
-            "-ac",
-            "1",
-            "-ar",
-            "48000",
+        .args(["-map", "0:a:0", "-ac", "1", "-ar", "48000"]);
+    if compact {
+        command.args([
+            "-map_metadata",
+            "-1",
+            "-map_chapters",
+            "-1",
             "-c:a",
-            "pcm_s16le",
-        ])
+            "aac",
+            "-b:a",
+            "96k",
+            "-progress",
+            "pipe:1",
+            "-nostats",
+        ]);
+    } else {
+        command.args(["-c:a", "pcm_s16le"]);
+    }
+    let child = command
         .arg(out)
         .stdout(std::process::Stdio::piped())
         .stderr(std::process::Stdio::piped())
@@ -87,6 +98,15 @@ fn convert(input: &Path, out: &Path, job: &jobs::Job) -> Result<i64, String> {
             .unwrap_or("Conversion failed")
             .into());
     }
+    if compact {
+        let us = String::from_utf8_lossy(&output.stdout)
+            .lines()
+            .filter_map(|line| line.strip_prefix("out_time_us=")?.parse::<i64>().ok())
+            .max()
+            .filter(|n| *n > 0)
+            .ok_or("Empty imported track")?;
+        return Ok((us / 1000).max(1));
+    }
     let frames = hound::WavReader::open(out).map_err(err)?.duration();
     if frames == 0 {
         return Err("Empty track".into());
@@ -99,6 +119,7 @@ fn prepare(
     dir: &Path,
     id: String,
     zone: &str,
+    compact: bool,
     job: &jobs::Job,
 ) -> Result<Session, String> {
     let name = source
@@ -130,7 +151,11 @@ fn prepare(
         if source.extension().is_some_and(|s| s == "json") {
             return Err("Select *_transcript.json".into());
         }
-        duration = convert(source, &dir.join("system.wav"), job)?;
+        duration = convert(
+            source,
+            &dir.join(if compact { "system.m4a" } else { "system.wav" }),
+            job,
+        )?;
         (String::new(), String::new())
     };
     let started = meta["started_at"]
@@ -178,6 +203,7 @@ pub async fn import_files(
     app: tauri::AppHandle,
     zone: String,
     screens: Option<bool>,
+    compact: Option<bool>,
     key: String,
     updates: tauri::ipc::Channel<Value>,
 ) -> Result<Vec<String>, String> {
@@ -219,23 +245,24 @@ pub async fn import_files(
                 failed.push(format!("{}: {e}", file.file_name()));
                 continue;
             }
-            let result = prepare(file.path(), &dir, id, &zone, &job).and_then(|row| {
-                if job.cancelled() {
-                    return Err("Cancelled".into());
-                }
-                let events = if screens == Some(true) {
-                    legacy_screens(file.path(), &dir)?
-                } else {
-                    None
-                };
-                let mut db = data.0.lock().map_err(err)?;
-                if job.cancelled() {
-                    return Err("Cancelled".into());
-                }
-                db.import_with_screens(&row, events.as_deref())
-                    .map_err(err)?;
-                Ok(())
-            });
+            let result = prepare(file.path(), &dir, id, &zone, compact == Some(true), &job)
+                .and_then(|row| {
+                    if job.cancelled() {
+                        return Err("Cancelled".into());
+                    }
+                    let events = if screens == Some(true) {
+                        legacy_screens(file.path(), &dir)?
+                    } else {
+                        None
+                    };
+                    let mut db = data.0.lock().map_err(err)?;
+                    if job.cancelled() {
+                        return Err("Cancelled".into());
+                    }
+                    db.import_with_screens(&row, events.as_deref())
+                        .map_err(err)?;
+                    Ok(())
+                });
             if let Err(e) = result {
                 // Only this attempt owns the newly allocated UUID directory.
                 let _ = fs::remove_dir_all(&dir);
@@ -249,6 +276,25 @@ pub async fn import_files(
     })
     .await
     .map_err(err)?
+}
+
+pub(super) fn remove_tracks(dir: &Path, scope: &str) -> Result<(), String> {
+    if dir.is_symlink() {
+        return Err("Linked directory".into());
+    }
+    for (name, file_name) in [
+        ("mic", "mic.wav"),
+        ("system", "system.wav"),
+        ("system", "system.m4a"),
+    ] {
+        if scope == name || scope == "audio" {
+            let file = dir.join(file_name);
+            if file.try_exists().map_err(err)? {
+                fs::remove_file(file).map_err(err)?
+            }
+        }
+    }
+    Ok(())
 }
 
 #[tauri::command]
@@ -265,20 +311,15 @@ pub fn remove_content(app: State<App>, id: String, scope: String) -> Result<(), 
     match scope.as_str() {
         "screens" => super::screen::clear(&db, &dir, &key),
         "session" => {
+            let _lease = jobs::Transcription::acquire()?;
             if dir.try_exists().map_err(err)? {
                 fs::remove_dir_all(dir).map_err(err)?
             }
             db.delete(&key).map_err(err)
         }
         "mic" | "system" | "audio" => {
-            for name in ["mic", "system"] {
-                if scope == name || scope == "audio" {
-                    let file = dir.join(format!("{name}.wav"));
-                    if file.try_exists().map_err(err)? {
-                        fs::remove_file(file).map_err(err)?
-                    }
-                }
-            }
+            let _lease = jobs::Transcription::acquire()?;
+            remove_tracks(&dir, &scope)?;
             Ok(())
         }
         _ => Err("Invalid action".into()),
@@ -302,6 +343,7 @@ fn imports_legacy_without_touching_originals() {
         &dir,
         "id".into(),
         "UTC",
+        false,
         &jobs::Job::register(None).unwrap(),
     )
     .unwrap();
@@ -327,7 +369,7 @@ pub fn due_audio(app: State<App>) -> Result<Vec<String>, String> {
             }
             let folder = app.3.join(id);
             !folder.is_symlink()
-                && ["mic.wav", "system.wav"]
+                && ["mic.wav", "system.wav", "system.m4a"]
                     .iter()
                     .any(|name| folder.join(name).is_file())
         })
@@ -401,12 +443,7 @@ pub fn retention(
         if dir.is_symlink() {
             return Err("Linked directory".into());
         }
-        for name in ["mic.wav", "system.wav"] {
-            let p = dir.join(name);
-            if p.try_exists().map_err(err)? {
-                fs::remove_file(p).map_err(err)?
-            }
-        }
+        remove_tracks(&dir, "audio")?;
         db.put(&key, "expires", "-1").map_err(err)?;
         deleted = true;
     }

@@ -1,6 +1,6 @@
 # Sources for a question
 
-Open a meeting with a transcript, select a local Ollama model and enter a question with a distinctive word of at least four characters. Check a source and submit. The counts show candidate excerpts before evidence checks. A failed lookup leaves the meeting available. Saved answers and HTML exports can include excerpts and file names.
+Open a meeting with a transcript, select a local Ollama model and enter a question with a distinctive word of at least four characters. Check a source and submit. The counts show candidate excerpts before evidence checks. A failed lookup leaves the meeting available. The local model sees up to four recent replies for context. Prior chat alone cannot support a citation. Answers can cite notes, the agenda, glossary, assistant items, OCR and figure descriptions separately from speech. Saved answers and HTML exports can include excerpts and file names.
 
 ## Git
 
@@ -22,9 +22,9 @@ External excerpts from all enabled sources are ranked locally by matching questi
 
 ## Preparing meeting context
 
-Choose an agenda line or enter a topic in Prepare context from the agenda. Selecting a line fills the editable field only. Look up once queries one selected source with at most 500 characters. The lookup request omits speech, notes, screenshots and other agenda lines. No text model is required to preview the results.
+Choose an agenda line or enter a topic in Prepare context from the agenda. Edit lookup copies one topic into the editable field. Prepare context lookup on a suggestion does the same for the item text. Look up once sends only that field (up to 500 characters). Alternatively check up to eight agenda topics and select Look up checked topics. Each distinct selected line goes to the same chosen source in order. Duplicate excerpts are collapsed. The batch shares the five-minute job deadline and can be stopped. The lookup request omits speech, notes, screenshots and other agenda lines. No text model is required to preview the results.
 
-Adding an excerpt makes it available to chat in the current meeting. Enable document context separately for local collection. Adding more results turns that setting off so you can review the selection. The automatic collector never initiates a connector lookup. The local model can incorporate terminology from selected excerpts in saved suggestions. Check both the generated text and its cited speech.
+Adding an excerpt makes it available to chat in the current meeting, except for knowledge sections which are restricted to collection. Dismissing a result removes the preview. Remove an added section separately to stop using it. Enable document context separately for local collection. Adding more results turns that setting off so you can review the selection. The automatic collector never initiates a connector lookup. The local model can incorporate terminology from selected excerpts in saved suggestions. Check both the generated text and its cited speech.
 
 ## Section index adapter
 

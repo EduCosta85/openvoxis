@@ -235,7 +235,10 @@ pub fn reveal(app: State<App>, id: String, track: String) -> Result<(), String> 
         return Err("Unknown track".into());
     }
     let dir = app.3.join(key);
-    let path = dir.join(format!("{track}.wav"));
+    let mut path = dir.join(format!("{track}.wav"));
+    if track == "system" && !path.exists() {
+        path = dir.join("system.m4a");
+    }
     if dir.is_symlink() || path.is_symlink() || !path.is_file() {
         return Err("Track unavailable".into());
     }

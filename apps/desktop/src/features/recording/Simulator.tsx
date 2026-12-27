@@ -181,6 +181,7 @@ export function Simulator() {
     }
   }
 
+  const [compact,setCompact]=useState(true);
   const [importScreens,setImportScreens]=useState(false);
   type ImportStep={index:number;total:number;file:string};
   const [importStep,setImportStep]=useState<ImportStep>();
@@ -198,7 +199,7 @@ export function Simulator() {
       importKey.current=key;
       const updates=new Channel<ImportStep>();
       updates.onmessage=value=>{if(importKey.current===key)setImportStep(value)};
-      const failed=await invoke<string[]>("import_files",{zone,screens:importScreens,key,updates});
+      const failed=await invoke<string[]>("import_files",{zone,compact,screens:importScreens,key,updates});
       setImportScreens(false);
       setFailures(failed);
       await run("list");
@@ -388,6 +389,7 @@ export function Simulator() {
     }}/>
     <div className="library-head"><h2>{t.history}</h2>
       <label><input type="checkbox" checked={importScreens} disabled={busy||!!active||!!job} onChange={e=>setImportScreens(e.target.checked)}/>{pt?"Incluir telas e OCR do Recorder":"Include Recorder screenshots and OCR"}</label>
+      <label><input type="checkbox" checked={compact} disabled={busy||!!active||!!job} onChange={e=>setCompact(e.target.checked)}/>{pt?"Importar mídia em M4A (AAC com perdas). Desmarque para WAV.":"Import media as M4A (lossy AAC). Uncheck for WAV."}</label>
       <button disabled={busy||!!active||!!job} onClick={importFiles}>{pt?"Importar arquivos":"Import files"}</button>
     </div>
     {importStep&&<section>

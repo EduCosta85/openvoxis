@@ -42,3 +42,27 @@ class Evidence(unittest.TestCase):
         self.assertEqual(len(hits),8)
         self.assertEqual(hits[0],entries[-2])
         self.assertEqual(sum("Friday" in text for _,text in hits),1)
+
+
+class MeetingFields(unittest.TestCase):
+    def test_distinct_citations_and_history_is_not_evidence(self):
+        data = dict(model="fake", language="English", question="What changed?",
+                    transcript="Brief call", agenda="Release", notes="March 9",
+                    glossary="Atlas", screens=[[42, "Build 17", "Blue graph"]],
+                    items=[{"text": "Run tests"}, {"text": "Gone", "hidden": True}],
+                    recent=[{"question": "When?", "answer": "Yesterday"}],
+                    sources=[["other", "changed something"]])
+        for text, origin in [("March 9", "Notes"), ("Release", "Agenda"), ("Atlas", "Glossary"),
+                             ("Run tests", "Assistant item"), ("Build 17", "Screen OCR · 42s"),
+                             ("Blue graph", "Figure description · 42s"), ("Yesterday", None), ("Gone", None)]:
+            def generate(model, prompt):
+                self.assertIn("Yesterday", prompt)
+                self.assertNotIn("Gone", prompt)
+                return {"answer": text, "quote": text}
+            replies = respond(data, generate)["answers"]
+            self.assertEqual([r["source"] for r in replies], [origin] if origin else [])
+
+    def test_notes_cannot_become_speech(self):
+        data = dict(model="fake", language="English", transcript="Hello", notes="Secret task")
+        result = respond(data, lambda *_: {"items":[{"kind":"task","text":"Go","quote":"Secret task"}]})
+        self.assertEqual(result["items"], [])

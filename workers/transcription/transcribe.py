@@ -3,6 +3,7 @@ from pathlib import Path
 import sys
 import json
 import wave
+from contextlib import contextmanager
 from time import perf_counter
 from collections import Counter
 import os
@@ -14,6 +15,47 @@ def progress(stage, track="", position=0, total=0):
                                                   total=int(total))), file=sys.stderr, flush=True)
 
 
+class ImportedAudio:
+    def __init__(self, path, stream):
+        self.path, self.stream, self.stem = path, stream, path.stem
+
+    def __str__(self):
+        return str(self.path)
+
+    @contextmanager
+    def pcm(self):
+        # Speaker sampling can be nested inside a suspended transcription iterator.
+        position = self.stream.tell()
+        try:
+            self.stream.seek(0)
+            with wave.open(self.stream, "rb") as reader:
+                yield reader
+        finally:
+            self.stream.seek(position)
+
+
+@contextmanager
+def prepared_track(path):
+    if path.suffix.lower() != ".m4a":
+        yield path
+        return
+    import av
+    import tempfile
+    # Anonymous scratch space is closed by the OS even when the job is killed.
+    with tempfile.TemporaryFile() as stream:
+        with av.open(str(path), format="mov", options={"protocol_whitelist":"file"}) as container, wave.open(stream, "wb") as out:
+            out.setparams((1, 2, 48000, 0, "NONE", ""))
+            resampler = av.AudioResampler(format="s16", layout="mono", rate=48000)
+            for frame in container.decode(audio=0):
+                for chunk in resampler.resample(frame):
+                    out.writeframesraw(chunk.to_ndarray().tobytes())
+            for chunk in resampler.resample(None):
+                out.writeframesraw(chunk.to_ndarray().tobytes())
+            if not out.getnframes():
+                raise ValueError("Empty M4A")
+        yield ImportedAudio(path, stream)
+
+
 def language_for(model, path, fixed):
     if not model.model.is_multilingual:
         if fixed not in (None, "en"):
@@ -23,7 +65,7 @@ def language_for(model, path, fixed):
         return fixed
     import numpy as np
     scores = Counter()
-    with wave.open(str(path), "rb") as wav:
+    with (path.pcm() if hasattr(path, "pcm") else wave.open(str(path), "rb")) as wav:
         if (wav.getnchannels(), wav.getframerate(), wav.getsampwidth()) != (1, 48000, 2):
             raise ValueError("Expected 48 kHz mono PCM16")
         length = wav.getnframes()
@@ -98,7 +140,7 @@ def audio_parts(path, seconds=300):
     import numpy as np
     rate = 16000
     limit = seconds * rate
-    with wave.open(str(path), "rb") as source:
+    with (path.pcm() if hasattr(path, "pcm") else wave.open(str(path), "rb")) as source:
         if (source.getnchannels(), source.getframerate(), source.getsampwidth()) != (1, 48000, 2):
             raise ValueError("Expected 48 kHz mono PCM16")
         length = source.getnframes()
@@ -174,31 +216,32 @@ def transcript(model, paths, voices=None, heard=None, detect=False, durations=No
         durations = {}
     durations.update({"decode": 0.0})
     lines = []
-    for path in paths:
-        language = os.getenv("OPENVOXIS_LANGUAGE") or None
-        if detect:
-            progress("language", path.stem)
-            before = perf_counter()
-            language = language_for(model, path, language)
-            durations["language"] = durations.get("language", 0) + perf_counter() - before
-            if language is None:
-                continue
-        voice_seconds = 0.0
-        started = perf_counter()
-        segments = decode_parts(model, path, language, voices, detect)
-        for segment in aligned_turns(segments) if voices else segments:
-            if segment.text.strip():
-                if heard is not None:
-                    heard.add(path.stem)
-                name = path.stem
-                if voices:
-                    before = perf_counter()
-                    name = voices.label(path, segment.start, segment.end)
-                    voice_seconds += perf_counter() - before
-                lines.append((segment.start, path.stem, name, segment.text.strip()))
-        durations["decode"] += max(0, perf_counter() - started - voice_seconds)
-        if voices:
-            durations["voices"] = durations.get("voices", 0) + voice_seconds
+    for original in paths:
+        with prepared_track(original) as path:
+            language = os.getenv("OPENVOXIS_LANGUAGE") or None
+            if detect:
+                progress("language", path.stem)
+                before = perf_counter()
+                language = language_for(model, path, language)
+                durations["language"] = durations.get("language", 0) + perf_counter() - before
+                if language is None:
+                    continue
+            voice_seconds = 0.0
+            started = perf_counter()
+            segments = decode_parts(model, path, language, voices, detect)
+            for segment in aligned_turns(segments) if voices else segments:
+                if segment.text.strip():
+                    if heard is not None:
+                        heard.add(path.stem)
+                    name = path.stem
+                    if voices:
+                        before = perf_counter()
+                        name = voices.label(path, segment.start, segment.end)
+                        voice_seconds += perf_counter() - before
+                    lines.append((segment.start, path.stem, name, segment.text.strip()))
+            durations["decode"] += max(0, perf_counter() - started - voice_seconds)
+            if voices:
+                durations["voices"] = durations.get("voices", 0) + voice_seconds
     if not lines:
         raise ValueError("No speech detected")
     return "\n".join(merge(lines))

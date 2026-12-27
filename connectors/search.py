@@ -294,3 +294,24 @@ def lookup_context(request):
         data["categories"] = [source]
     status = attach_sources(data)
     return {"sources": [(name[:200], body[:2400]) for name, body in data["sources"][:8]], **status}
+
+
+def lookup_topics(request):
+    """Run only distinct, explicitly selected topics in a single cancellable job."""
+    if "topics" not in request:
+        return lookup_context(request)
+    raw = request["topics"]
+    if not isinstance(raw, list) or not 1 <= len(raw) <= 8 or any(
+            not isinstance(q, str) or not q.strip() or len(q) > 500 for q in raw):
+        raise ValueError("Choose one to eight topics of up to 500 characters")
+    result = {"sources": [], "failed": [], "counts": {}}
+    seen = set()
+    for topic in dict.fromkeys(q.strip() for q in raw):
+        single = lookup_context({"lookup": request["lookup"], "root": request.get("root"), "question": topic})
+        result["failed"].extend(f"{name} · {topic[:80]}" for name in single["failed"])
+        result["counts"][topic] = len(single["sources"])
+        for name, body in single["sources"]:
+            if body not in seen:
+                seen.add(body)
+                result["sources"].append((f"{name[:200]} · {topic[:80]}", body[:2400]))
+    return result

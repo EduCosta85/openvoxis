@@ -59,8 +59,10 @@ class Metadata(unittest.TestCase):
                     data=dict(metadata=True,provider="compatible",port=service.server_port,pt=True,
                               model="fixture",listModels=listing,transcript="Revisão do produto")
                     env={**os.environ, "OPENVOXIS_METADATA_KEY":""}
-                    return json.loads(subprocess.check_output([sys.executable,"-I","-c",src],
-                        input=json.dumps(data).encode(),timeout=12,env=env))
+                    bundle = src.encode()
+                    loader = f"import sys; exec(compile(sys.stdin.buffer.read({len(bundle)}), '<assistant>', 'exec'))"
+                    return json.loads(subprocess.check_output([sys.executable,"-I","-X","utf8","-c",loader],
+                        input=bundle+json.dumps(data).encode(),timeout=12,env=env))
                 self.assertEqual(invoke(True),["fixture"])
                 self.assertEqual(invoke(False)["tags"],["Revisão","Produto"])
                 self.assertEqual(calls[0],("/v1/models",None))

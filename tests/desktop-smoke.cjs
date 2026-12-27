@@ -86,7 +86,17 @@ w.__TAURI_INTERNALS__={convertFileSrc:path=>"file://"+path,transformCallback:()=
   case "extra":if(a.value!==undefined)extras[a.key]=a.value;return extras[a.key]||"";
   case "live_text":return [liveRows,"",delayed];
   case "assistant":
+    if(a.request.lookup){
+      assert.equal(a.request.lookup,"sections");
+      assert.deepEqual(Array.from(a.request.topics),["First","Second"]);
+      assert.equal(a.request.transcript,undefined);
+      return {sources:[["Policy","Synthetic excerpt"]],failed:[]};
+    }
     if(!a.request.transcript)return [];
+    if(!calls.length){
+      assert.equal(a.request.collectDocuments,true);
+      assert.equal(a.request.sources[0][1],"Synthetic excerpt");
+    }
     calls.push(a.request.transcript);
     if(calls.length===2)throw "Synthetic unavailable";
     return {items:[],title:"Demo",tags:[],answers:[]};
@@ -180,6 +190,17 @@ async function run(){
  await click(find("label","First").querySelector("input"));
  assert.deepEqual(JSON.parse(extras.assistant).covered,["First"]);
  if(!queued){
+   const panel=find("summary","Prepare context from the agenda").parentElement;
+   await click(panel.querySelector("summary"));
+   const connector=panel.querySelector("select");
+   connector.value="sections";connector.dispatchEvent(new w.Event("change",{bubbles:true}));await wait();
+   for(const box of panel.querySelectorAll('input[type="checkbox"]'))await click(box);
+   await click(find("button","Look up checked topics"));
+   await click(find("button","Make available only for collection"));
+   await click(find("button","Dismiss card"));
+   assert.equal(find("button","Dismiss card"),undefined);
+   assert.ok(find("button","Remove from collection"));
+   await click(find("label","Use excerpts").querySelector("input"));
    const pulse=async seconds=>{clock+=seconds*1000;intervals.get(5000)();await wait()};
    const poll=async()=>{intervals.get(1500)();await wait()};
    liveRows=[["a","[00:00] A: First item"]];delayed=true;
