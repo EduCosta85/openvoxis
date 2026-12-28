@@ -1,5 +1,16 @@
 name: Desktop
-on: [push, pull_request]
+on:
+  push:
+  pull_request:
+  workflow_dispatch:
+    inputs:
+      mac_runner:
+        description: macOS ARM64 runner for verification
+        type: choice
+        default: macos-15
+        options:
+          - macos-latest
+          - macos-15
 permissions:
   contents: read
 jobs:
@@ -7,7 +18,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        os: [macos-latest, windows-latest]
+        os: ["${{ inputs.mac_runner || 'macos-15' }}", windows-latest]
     runs-on: ${{ matrix.os }}
     timeout-minutes: 35
     steps:
