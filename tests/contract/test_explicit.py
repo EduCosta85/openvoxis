@@ -91,3 +91,59 @@ class ExplicitEvidence(unittest.TestCase):
             item = dict(kind="task",text="Review",quote="I will review the plan.",owner=name)
             source = "Ana" if name in ("Absent","An") else name
             self.assertEqual(list(verified([item], f"[00:20] {source}: "+item["quote"]))[0]["owner"], expected)
+
+class BilingualTurns(unittest.TestCase):
+    def collect(self, text):
+        result = respond(dict(model="fixture", language="Portuguese", transcript=text), lambda *_: {})
+        for item in result["items"]:
+            self.assertIn(item["quote"], text)
+            self.assertFalse(item["owner"])
+        return [item["kind"] for item in result["items"]]
+
+    def test_multiple_sentences_one_speaker(self):
+        self.assertEqual(self.collect("[00:04] Jo: The tests are blocked. I can handle the migration. Who can help?"),
+                         ["topic", "task", "question"])
+        self.assertEqual(self.collect("[00:05] Lu: Os pedidos estão atrasados. Vamos adiar, ficou decidido. Posso cuidar da logística."),
+                         ["topic", "decision", "task"])
+
+    def test_offers_and_decisions_need_explicit_evidence(self):
+        for line in ("I can't handle the rollout.", "I can take care of it unless plans change.",
+                     "Posso assumir se sobrar tempo.", "Não posso cuidar da revisão.",
+                     "Talvez vamos mudar, está decidido.", "We should wait, it isn't decided.",
+                     "O prazo não está atrasado.", "The team is not discussing funding."):
+            with self.subTest(line=line):
+                self.assertEqual(self.collect("[00:02] Jo: "+line), [])
+        self.assertEqual(self.collect("[00:06] Kim: I can handle the release?"), ["question"])
+
+    def test_topic_and_duplicate_evidence(self):
+        self.assertEqual(self.collect("[00:00] Jo: The team is discussing logistics."), ["topic"])
+        text = "[00:00] Jo: O time está discutindo manutenção. Vou preparar o relatório."
+        self.assertEqual(self.collect(text), ["topic", "task"])
+        item = dict(kind="task", text="Preparar relatório", quote="Vou preparar o relatório.")
+        result = respond(dict(model="fixture", language="Portuguese", transcript=text),
+                         lambda *_: dict(items=[item]))
+        self.assertCountEqual([x["kind"] for x in result["items"]], ["topic","task"])
+
+    def test_wrong_predictions_in_compound_turn_and_tentative_offer(self):
+        from workers.assistant.local import verified
+        transcript = ("[00:00] Jo: We decided to stop. Who can help?\n"
+                      "[00:10] Lu: Talvez eu possa verificar depois.\n"
+                      "[00:20] Kim: I will call if the budget changes.\n"
+                      "[00:30] Lu: Não vou assumir a entrega.")
+        predictions = [dict(kind=kind, quote=quote, text="Bad prediction") for kind, quote in [
+            ("decision","Who can help?"), ("clarification","Talvez eu possa verificar depois."),
+            ("task","I will call"), ("task","assumir a entrega")]]
+        self.assertEqual(list(verified(predictions, transcript)),
+                         [dict(kind="question",text="Who can help?",quote="Who can help?",owner="")])
+
+    def test_mixed_turn_replay_without_predictions(self):
+        import json
+        from pathlib import Path
+        from workers.assistant.benchmark import benchmark
+        from workers.assistant.replay import replay
+        cases = json.loads((Path(__file__).parents[1]/"fixtures"/"mixed-turns.json").read_text(encoding="utf8"))
+        def run(*args):
+            return replay(*args, generate=lambda data: respond(data, lambda *_: {}))
+        for metric in benchmark(cases, "fixture", run).values():
+            self.assertEqual(metric["expected"], metric["matched"])
+            self.assertEqual(metric["returned"], metric["matched"])

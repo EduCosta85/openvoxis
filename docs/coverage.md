@@ -68,3 +68,14 @@ Replay uses a 30-second minimum, a 10-second pause or a change of speaker, and a
 ## Native playback and interruption
 
 Desktop CI builds a second executable on disposable macOS and Windows runners. A test-only frontend driver opens a synthetic meeting, stops an outstanding loopback HTTP review and verifies the worker disconnects. The original review plan must remain pending. The driver plays two silent tracks, checks the clocks, pauses, seeks beyond the shorter track and checks the highlighted utterance. Both WAV and AAC in M4A use the desktop asset protocol. No audio input, system output recording or credentials are required. The test build has a separate application identifier. The driver is excluded from preview packages.
+
+### Sentence evidence and bilingual regression
+
+Run both replays against an installed local Ollama model from the project root.
+
+```sh
+python -m workers.assistant.benchmark tests/fixtures/bilingual.json --model qwen2.5:0.5b
+python -m workers.assistant.benchmark tests/fixtures/mixed-turns.json --model qwen2.5:0.5b
+```
+
+The first set has six synthetic meetings and 24 labeled events. The second has six meetings and 16 events, including two meetings with no expected events. The latter exercises multiple sentences in a speaker turn, refusals and conditional offers. Replays count each matching citation once per kind and use the parent turn's timestamp. The local model and deterministic checks work together. Both sets informed development, so scores measure regression only. Performance on new voices, uncertain punctuation, accents and long unscripted meetings remains unmeasured by these fixtures. Review offers and inferred assignments before acting on them.

@@ -52,6 +52,13 @@ def explicit_kind(quote):
         return "question"
     if re.search(r"\b(if|unless|maybe|perhaps|se|caso|talvez|desde que)\b", speech):
         return "topic"
+    if re.search(r"\b(?:might|possibly|could|but|mas|depending on|dependendo|quem sabe|a menos que|poderia)\b", speech):
+        return "topic"
+    if re.match(r"(?:i (?:can|will) (?:take care of|take responsibility for|handle)|"
+                r"(?:eu )?(?:posso|vou) (?:cuidar d[aeo]s?|assumir))\s+\w", speech):
+        return "task"
+    if re.search(r"\w,\s+(?:está decidido|ficou decidido|it['’]s decided|that['’]s settled)[.!]?$", speech):
+        return "decision"
     if re.match(r"(?:i(?:['’]m| am) responsible for|(?:eu )?fico responsável (?:por|pelo|pela))\s+\w", speech):
         return "task"
     if re.match(r"(?:we (?:have )?(?:decided|agreed) to|(?:nós )?decidimos|ficou decidido que)\s+\w", speech):
@@ -61,23 +68,55 @@ def explicit_kind(quote):
     return "topic"
 
 
+def stated_topic(text):
+    speech = text.casefold()
+    if re.match(r"^(?:our (?:main )?topic (?:today |for today )?is|"
+                r"(?:we are|(?:our|the) team is) discussing|"
+                r"(?:hoje )?(?:estamos|(?:a equipe|o time) está) discutindo|"
+                r"o (?:assunto|tema) (?:de hoje )?é)\s+\w", speech):
+        return True
+    if re.search(r"\b(?:não|nunca|never|not|talvez|maybe|se|if)\b", speech):
+        return False
+    # A concrete delay or blocker is a discussion topic, not an assigned task.
+    return bool(re.fullmatch(
+        r"(?:(?:a|o|as|os) .{2,120} (?:está|estão) (?:atrasad|bloquead|paralisad)[oa]s?|"
+        r"(?:the|our) .{2,120} (?:is|are) (?:delayed|blocked|behind schedule))"
+        r"(?:[.!])?", speech))
+
+
+def sentences_in_turn(line):
+    turn = re.fullmatch(r"\[\d+:\d+\]\s+([^:\n]{1,64}:\s+(.+))", line)
+    if not turn:
+        return
+    sentences = re.split(r"(?<=[.!?])\s+(?=[A-ZÀ-Þ])", turn[2].strip())
+    for text in sentences:
+        if re.fullmatch(r"[^.!?\n]{5,220}[.!?]?", text):
+            yield text, turn[1] if len(sentences) == 1 else text
+
+
+def declined_or_tentative(text):
+    """Do not promote a refusal or a conditional offer to a meeting outcome."""
+    speech = text.casefold()
+    return bool(re.match(
+        r"(?:(?:eu )?não (?:vou|posso|consigo)|(?:nós )?(?:nunca|não) (?:decidimos|concordamos)|"
+        r"(?:i|we) (?:won['’]t|can['’]t|will not|cannot|never agreed|did not agree|didn['’]t agree)|"
+        r"(?:talvez (?:eu )?(?:possa|consiga)|maybe i (?:can|could)))\b", speech)
+        or (re.match(r"(?:i (?:will|can)|i['’]ll|(?:eu )?(?:vou|posso))\b", speech)
+            and re.search(r"\b(?:if|unless|se|caso|desde que|depending on)\b", speech)))
+
+
 def complete_explicit(items, part):
-    """Recover short, explicit statements. Do not assign owners from channel labels."""
+    """Recover direct statements while keeping each quote a verbatim substring."""
     for line in part.splitlines():
-        if len(items) >= 12:
-            break
-        turn = re.fullmatch(r"\[\d+:\d+\]\s+([^:\n]{1,64}:\s+([^.!?\n]{5,220}[.!?]?))\s*", line)
-        if not turn or any(i["quote"] in line for i in items):
-            continue
-        text = turn[2].strip()
-        kind = explicit_kind(text)
-        if kind == "topic" and not re.match(
-            r"^(?:our (?:main )?topic (?:today |for today )?is|we are discussing|"
-            r"(?:hoje )?estamos discutindo|o (?:assunto|tema) (?:de hoje )?é)\s+\w",
-            text.casefold()
-        ):
-            continue
-        items.append(dict(kind=kind, text=text, quote=turn[1], owner=""))
+        for text, quote in sentences_in_turn(line):
+            if len(items) >= 12:
+                return
+            if any(i["quote"] in quote or text in i["quote"] for i in items):
+                continue
+            kind = explicit_kind(text)
+            if kind == "topic" and not stated_topic(text):
+                continue
+            items.append(dict(kind=kind, text=text, quote=quote, owner=""))
 
 
 def verified(items, transcript):
@@ -98,11 +137,16 @@ def verified(items, transcript):
         if text in transcript and not any(text in line for line in matches):
             continue
         line = matches[0]
-        turn = re.fullmatch(r"\[\d+:\d+\]\s+([^:\n]{1,64}:\s+([^.!?\n]{5,220}[.!?]?))\s*", line)
-        if turn and len(matches) == 1 and quote in (line, turn[1], turn[2]):
-            literal = explicit_kind(turn[2])
-            if literal != "topic":
-                kind, quote, text = literal, turn[1], turn[2].strip()
+        evidence = [(sentence, cited_text) for sentence, cited_text in sentences_in_turn(line)
+                    if quote in sentence or quote == cited_text or cited_text in quote]
+        if len(matches) == 1 and len(evidence) == 1:
+            sentence, cited_text = evidence[0]
+            literal = explicit_kind(sentence)
+            if literal != "question" and declined_or_tentative(sentence):
+                if kind != "clarification" or re.match(r"(?:talvez|maybe)\b", sentence, re.I):
+                    continue
+            if literal != "topic" or stated_topic(sentence):
+                kind, quote, text = literal, cited_text, sentence
         elif kind == "topic":
             kind = explicit_kind(quote)
         if kind != "task" or not owner or not re.search(r"(?<!\w)" + re.escape(owner) + r"(?!\w)", line) or re.fullmatch(

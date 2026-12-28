@@ -1,0 +1,116 @@
+[
+  {
+    "language": "Portuguese",
+    "transcript": "[00:00] Ana: A obra está paralisada. Quem fala com a prefeitura?\n[00:14] Jo: Eu vou agendar a vistoria. Decidimos manter a data.",
+    "labels": [
+      {
+        "kind": "topic",
+        "text": "A obra está paralisada.",
+        "at": 0
+      },
+      {
+        "kind": "question",
+        "text": "Quem fala com a prefeitura?",
+        "at": 0
+      },
+      {
+        "kind": "task",
+        "text": "Eu vou agendar a vistoria.",
+        "at": 14
+      },
+      {
+        "kind": "decision",
+        "text": "Decidimos manter a data.",
+        "at": 14
+      }
+    ]
+  },
+  {
+    "language": "English",
+    "transcript": "[00:00] Ana: Our orders are delayed. I'll check the warehouse.\n[00:14] Jo: We agreed to change suppliers. Who can approve the payment?",
+    "labels": [
+      {
+        "kind": "topic",
+        "text": "Our orders are delayed.",
+        "at": 0
+      },
+      {
+        "kind": "task",
+        "text": "I'll check the warehouse.",
+        "at": 0
+      },
+      {
+        "kind": "decision",
+        "text": "We agreed to change suppliers.",
+        "at": 14
+      },
+      {
+        "kind": "question",
+        "text": "Who can approve the payment?",
+        "at": 14
+      }
+    ]
+  },
+  {
+    "language": "Portuguese",
+    "transcript": "[00:00] Ana: A equipe está discutindo segurança. Usaremos crachás, ficou decidido.\n[00:14] Jo: Quantas pessoas vêm? Posso assumir a recepção.",
+    "labels": [
+      {
+        "kind": "topic",
+        "text": "A equipe está discutindo segurança.",
+        "at": 0
+      },
+      {
+        "kind": "decision",
+        "text": "Usaremos crachás, ficou decidido.",
+        "at": 0
+      },
+      {
+        "kind": "question",
+        "text": "Quantas pessoas vêm?",
+        "at": 14
+      },
+      {
+        "kind": "task",
+        "text": "Posso assumir a recepção.",
+        "at": 14
+      }
+    ]
+  },
+  {
+    "language": "English",
+    "transcript": "[00:00] Ana: The team is discussing recycling. Where are the bins?\n[00:14] Jo: I can take responsibility for the signs. We decided to start on Monday.",
+    "labels": [
+      {
+        "kind": "topic",
+        "text": "The team is discussing recycling.",
+        "at": 0
+      },
+      {
+        "kind": "question",
+        "text": "Where are the bins?",
+        "at": 0
+      },
+      {
+        "kind": "task",
+        "text": "I can take responsibility for the signs.",
+        "at": 14
+      },
+      {
+        "kind": "decision",
+        "text": "We decided to start on Monday.",
+        "at": 14
+      }
+    ]
+  },
+  {
+    "language": "Portuguese",
+    "transcript": "[00:00] Ana: Não vou enviar o formulário.\n[00:14] Jo: Talvez eu possa ajudar se der tempo.",
+    "labels": []
+  },
+  {
+    "language": "English",
+    "transcript": "[00:00] Ana: I will prepare the budget if we get approval.\n[00:14] Jo: We never agreed to replace the equipment.",
+    "labels": []
+  }
+]
