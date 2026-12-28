@@ -1,6 +1,14 @@
 name: Desktop preview packages
 on:
   workflow_dispatch:
+    inputs:
+      mac_runner:
+        description: macOS ARM64 runner for the preview
+        type: choice
+        default: macos-latest
+        options:
+          - macos-latest
+          - macos-15
 permissions:
   contents: read
 jobs:
@@ -8,7 +16,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        os: [macos-latest, windows-latest]
+        os: ["${{ inputs.mac_runner }}", windows-latest]
     runs-on: ${{ matrix.os }}
     timeout-minutes: 60
     steps:

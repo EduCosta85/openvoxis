@@ -19,3 +19,19 @@ export function formatNotes(value:string,start:number,end:number,format:Format){
   const block=split.map(([,stamp,body])=>(stamp||"")+(undo?body!.slice(prefix.length):prefix+body!.replace(/^(?:- \[ \] |- |## )/,""))).join("\n");
   return {value:value.slice(0,left)+block+value.slice(right),start:start===end?left+block.length:left,end:left+block.length};
 }
+
+// Keep offsets in the original textarea, including blank lines and repeated notes.
+export function noteEntries(value:string){
+  const entries:{start:number;end:number;text:string}[]=[];
+  let offset=0;
+  for(const line of value.split("\n")){
+    if(line.trim())entries.push({start:offset,end:offset+line.length,text:line});
+    offset+=line.length+1;
+  }
+  return entries;
+}
+
+export function withoutNote(value:string,start:number,end:number){
+  if(end<value.length)return value.slice(0,start)+value.slice(end+1);
+  return value.slice(0,Math.max(0,start-1));
+}

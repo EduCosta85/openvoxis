@@ -114,6 +114,35 @@ pub(super) fn convert(input: &Path, out: &Path, job: &jobs::Job) -> Result<i64, 
     Ok(frames as i64 / 48)
 }
 
+// Only carry review preferences forward. An imported transcript does not
+// establish that all local audio was successfully transcribed.
+fn review_preference(meta: &Value) -> Option<i64> {
+    match meta.get("media_keep") {
+        None | Some(Value::Null) => match meta.get("delete_audio_after_text") {
+            Some(Value::Bool(true)) => Some(0),
+            None | Some(Value::Bool(false)) => None,
+            _ => Some(-1),
+        },
+        Some(value) if value == "forever" => Some(-1),
+        Some(value) => Some(match value["days"].as_i64() {
+            Some(n @ 0..=3650) if value.as_object().is_some_and(|obj| obj.len() == 1) => n,
+            _ => -1,
+        }),
+    }
+}
+
+fn imported_tracks(dir: &Path) -> &'static str {
+    match (
+        dir.join("mic.wav").is_file(),
+        dir.join("system.wav").is_file() || dir.join("system.m4a").is_file(),
+    ) {
+        (true, true) => "both",
+        (true, false) => "mic",
+        (false, true) => "system",
+        _ => "",
+    }
+}
+
 fn prepare(
     source: &Path,
     dir: &Path,
@@ -121,7 +150,7 @@ fn prepare(
     zone: &str,
     compact: bool,
     job: &jobs::Job,
-) -> Result<Session, String> {
+) -> Result<(Session, Option<i64>), String> {
     let name = source
         .file_name()
         .and_then(|s| s.to_str())
@@ -179,23 +208,26 @@ fn prepare(
                 .unwrap_or_default()
                 .as_millis() as i64,
         );
-    Ok(Session {
-        id,
-        started_ms: started,
-        duration_ms: duration,
-        status: Status::Completed,
-        title: meta["title"].as_str().unwrap_or(old.unwrap_or(name)).into(),
-        notes,
-        transcript,
-        starred: meta["starred"].as_bool().unwrap_or(false),
-        tags: meta["tags"]
-            .as_array()
-            .into_iter()
-            .flatten()
-            .filter_map(Value::as_str)
-            .collect::<Vec<_>>()
-            .join(", "),
-    })
+    Ok((
+        Session {
+            id,
+            started_ms: started,
+            duration_ms: duration,
+            status: Status::Completed,
+            title: meta["title"].as_str().unwrap_or(old.unwrap_or(name)).into(),
+            notes,
+            transcript,
+            starred: meta["starred"].as_bool().unwrap_or(false),
+            tags: meta["tags"]
+                .as_array()
+                .into_iter()
+                .flatten()
+                .filter_map(Value::as_str)
+                .collect::<Vec<_>>()
+                .join(", "),
+        },
+        review_preference(&meta),
+    ))
 }
 
 #[tauri::command]
@@ -246,7 +278,7 @@ pub async fn import_files(
                 continue;
             }
             let result = prepare(file.path(), &dir, id, &zone, compact == Some(true), &job)
-                .and_then(|row| {
+                .and_then(|(row, preference)| {
                     if job.cancelled() {
                         return Err("Cancelled".into());
                     }
@@ -259,7 +291,7 @@ pub async fn import_files(
                     if job.cancelled() {
                         return Err("Cancelled".into());
                     }
-                    db.import_with_screens(&row, events.as_deref())
+                    db.import_media(&row, events.as_deref(), imported_tracks(&dir), preference)
                         .map_err(err)?;
                     Ok(())
                 });
@@ -335,10 +367,10 @@ fn imports_legacy_without_touching_originals() {
     fs::write(&p, body).unwrap();
     fs::write(
         dir.join("meeting_meta.json"),
-        r#"{"title":"Demo","tags":["one"],"starred":true}"#,
+        r#"{"title":"Demo","tags":["one"],"starred":true,"media_keep":"forever","delete_audio_after_text":true}"#,
     )
     .unwrap();
-    let row = prepare(
+    let (row, preference) = prepare(
         &p,
         &dir,
         "id".into(),
@@ -349,6 +381,20 @@ fn imports_legacy_without_touching_originals() {
     .unwrap();
     assert_eq!(row.transcript, "[01:02] A: Hello");
     assert!(row.starred);
+    assert_eq!(preference, Some(-1));
+    let mut db = Store::open(Path::new(":memory:")).unwrap();
+    fs::write(dir.join("mic.wav"), b"fixture").unwrap();
+    fs::write(dir.join("system.wav"), b"fixture").unwrap();
+    db.import_media(&row, Some("[]"), imported_tracks(&dir), preference)
+        .unwrap();
+    assert_eq!(db.get("id", "retention_days").unwrap(), "-1");
+    assert_eq!(db.get("id", "screens").unwrap(), "[]");
+    assert!(!db.eligible("id").unwrap());
+    assert!(!covers_tracks(
+        &db.get("id", "expected_tracks").unwrap(),
+        &["system.wav".into()]
+    ));
+    assert_eq!(db.get("id", "expires").unwrap(), "");
     assert_eq!(fs::read_to_string(&p).unwrap(), body);
     fs::remove_dir_all(dir).unwrap();
 }
@@ -377,11 +423,15 @@ pub fn due_audio(app: State<App>) -> Result<Vec<String>, String> {
 }
 
 pub fn first_deadline(now: i64, raw: &str) -> i64 {
-    match raw {
-        "" => now + 30 * 86_400_000,
-        "0" | "7" | "30" | "90" | "365" => now + raw.parse::<i64>().unwrap() * 86_400_000,
-        _ => -1,
-    }
+    let days = if raw.is_empty() {
+        30
+    } else {
+        match raw.parse::<i64>() {
+            Ok(n @ 0..=3650) if n.to_string() == raw => n,
+            _ => return -1,
+        }
+    };
+    now.checked_add(days * 86_400_000).unwrap_or(-1)
 }
 
 #[test]
@@ -389,13 +439,13 @@ fn review_starts_at_first_complete_transcript() {
     let now = 123456789;
     assert_eq!(first_deadline(now, ""), now + 30 * 86_400_000);
     assert_eq!(first_deadline(now, "0"), now);
-    for days in [7i64, 30, 90, 365] {
+    for days in [1i64, 7, 30, 90, 180, 365, 500, 3650] {
         assert_eq!(
             first_deadline(now, &days.to_string()),
             now + days * 86_400_000
         );
     }
-    for raw in ["-1", "-2", "broken", "00", "1"] {
+    for raw in ["-1", "-2", "broken", "00", "+1", "3651"] {
         assert_eq!(first_deadline(now, raw), -1);
     }
 }
@@ -416,7 +466,7 @@ pub fn retention(
         return Err("Set a deadline separately before confirming deletion".into());
     }
     if let Some(n) = days {
-        if ![-1, 0, 7, 30, 90, 365].contains(&n) {
+        if !(-1..=3650).contains(&n) {
             return Err("Invalid retention".into());
         }
         let deadline = if n < 0 { -1 } else { now + n * 86_400_000 };
@@ -424,6 +474,14 @@ pub fn retention(
             .map_err(err)?;
     }
     let raw = db.get(&key, "expires").map_err(err)?;
+    let pending_days = if raw.is_empty() {
+        db.get(&key, "retention_days")
+            .map_err(err)?
+            .parse::<i64>()
+            .ok()
+    } else {
+        None
+    };
     let deadline = parse_deadline(&raw);
     let expiry = deadline.unwrap_or(-1);
     let eligible = deadline.is_some()
@@ -448,7 +506,7 @@ pub fn retention(
         deleted = true;
     }
     Ok(
-        serde_json::json!({"expiry":expiry,"invalid":deadline.is_none(),"due":due,"eligible":eligible,"deleted":deleted}),
+        serde_json::json!({"pendingDays":pending_days,"expiry":expiry,"invalid":deadline.is_none(),"due":due,"eligible":eligible,"deleted":deleted}),
     )
 }
 
@@ -674,4 +732,24 @@ fn deadlines_require_canonical_dates() {
     assert_eq!(parse_deadline("-1"), Some(-1));
     assert_eq!(parse_deadline("0"), Some(0));
     assert_eq!(parse_deadline("1234567890000"), Some(1234567890000));
+}
+
+#[test]
+fn import_uses_explicit_keep_before_old_flags_and_protects_unknown_values() {
+    use serde_json::json;
+    for (value, want) in [
+        (json!({}), None),
+        (json!({"delete_audio_after_text":true}), Some(0)),
+        (
+            json!({"media_keep":{"days":90},"delete_audio_after_text":true}),
+            Some(90),
+        ),
+        (json!({"media_keep":{"days":0}}), Some(0)),
+        (json!({"media_keep":{"days":500}}), Some(500)),
+        (json!({"media_keep":{"days":3651}}), Some(-1)),
+        (json!({"media_keep":"unexpected"}), Some(-1)),
+        (json!({"delete_audio_after_text":"false"}), Some(-1)),
+    ] {
+        assert_eq!(review_preference(&value), want);
+    }
 }

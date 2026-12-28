@@ -152,3 +152,14 @@ test("revisions cannot recreate dismissed, resolved or confirmed decisions",()=>
    assert.deepEqual(reconcile([saved],[next],"Use B",false,turns),[saved]);
  }
 });
+
+import {noteEntries,withoutNote} from "../apps/desktop/src/features/recording/notes.ts";
+test("note actions preserve duplicate timestamps, blank lines and emoji offsets",()=>{
+  const text="📌 intro\n\n[00:01] A\n[00:01] A";
+  const rows=noteEntries(text);
+  assert.equal(rows.length,3);
+  for(const row of rows)assert.equal(text.slice(row.start,row.end),row.text);
+  assert.equal(withoutNote(text,rows[2].start,rows[2].end),"📌 intro\n\n[00:01] A");
+  assert.equal(withoutNote(text,0,rows[0].end),"\n[00:01] A\n[00:01] A");
+  assert.equal(withoutNote("solo",0,4),"");
+});

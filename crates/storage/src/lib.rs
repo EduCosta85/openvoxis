@@ -173,6 +173,16 @@ impl Store {
         self.import_with_screens(row, None)
     }
     pub fn import_with_screens(&mut self, row: &Session, screens: Option<&str>) -> Result<()> {
+        self.import_media(row, screens, "", None)
+    }
+
+    pub fn import_media(
+        &mut self,
+        row: &Session,
+        screens: Option<&str>,
+        expected: &str,
+        retention: Option<i64>,
+    ) -> Result<()> {
         let tx = self.0.transaction()?;
         tx.execute(
             "INSERT INTO demos(id,started,duration,state) VALUES(?1,?2,?3,'completed')",
@@ -193,6 +203,18 @@ impl Store {
             tx.execute(
                 "INSERT INTO extras(id,key,value) VALUES(?1,'screens',?2)",
                 params![row.id, events],
+            )?;
+        }
+        if !expected.is_empty() {
+            tx.execute(
+                "INSERT INTO extras(id,key,value) VALUES(?1,'expected_tracks',?2)",
+                params![row.id, expected],
+            )?;
+        }
+        if let Some(days) = retention {
+            tx.execute(
+                "INSERT INTO extras(id,key,value) VALUES(?1,'retention_days',?2)",
+                params![row.id, days.to_string()],
             )?;
         }
         if row.transcript.trim().is_empty() {

@@ -11,7 +11,7 @@ import {Metrics,StageTimes} from "./Metrics";
 import {CallPrompt} from "./CallPrompt";
 import {timeline,currentSpeech,type Frame} from "./timeline";
 import {Screens,ScreenCard} from "./Screens";
-import {Retention,DueAudio} from "./Retention";
+import {CustomDays,Retention,DueAudio} from "./Retention";
 import {Voices,voices,showNames,type Profiles} from "./Voices";
 import {Assistant} from "./Assistant";
 import {Channel,invoke,convertFileSrc} from "@tauri-apps/api/core";
@@ -329,9 +329,10 @@ export function Simulator() {
             <select value={plan.retentionDays} onChange={e=>setPlan({...plan,retentionDays:Number(e.target.value)})}>
               <option value="-1">{pt?"Nunca apagar":"Keep forever"}</option>
               <option value="0">{pt?"Assim que o texto for salvo":"As soon as the transcript is saved"}</option>
-              {[7,30,90,365].map(n=><option key={n} value={n}>{n} {pt?"dias":"days"}</option>)}
+              {Array.from(new Set([7,30,90,180,365,plan.retentionDays])).filter(n=>n>0).sort((a,b)=>a-b).map(n=><option key={n} value={n}>{n} {pt?"dias":"days"}</option>)}
             </select>
           </label>
+          <CustomDays pt={pt} apply={retentionDays=>setPlan({...plan,retentionDays})}/>
           <small>{pt?"Somente nesta gravação. Apagar exige sua confirmação.":"This recording only. Deletion requires confirmation."}</small>
           {!manual&&!recovery&&live&&<label><input type="checkbox" checked={plan.automatic} onChange={e=>setPlan({...plan,automatic:e.target.checked})}/>{pt?"Coletar com Ollama e revisar em segundo plano":"Collect with Ollama and review in background"}</label>}
           {!manual&&!recovery&&live&&plan.automatic&&<label>{pt?"Modelo local":"Local model"}<input value={assistantModel} onChange={e=>{setAssistantModel(e.target.value);localStorage.setItem("ollama",e.target.value.trim())}}/></label>}
@@ -612,7 +613,7 @@ function Tracks({raw,profiles,refresh,row,pt,update,locked,remove,reviewing}:{ra
       <label>Tags<input value={draft.tags} onChange={e=>setDraft({...draft,tags:e.target.value})}/></label>
       {tagList(draft.tags).map(tag=><button key={tag} aria-label={(pt?"Remover tag ":"Remove tag ")+tag} onClick={()=>setDraft({...draft,tags:tagList(draft.tags).filter(t=>t!==tag).join(", ")})}>{tag} ×</button>)}
       <label>{pt?"Anotações":"Notes"}<textarea ref={noteField} value={draft.notes} onChange={e=>setDraft({...draft,notes:e.target.value})}/></label>
-      <NoteTools field={noteField} value={draft.notes} pt={pt} change={notes=>setDraft({...draft,notes})}/>
+      <NoteTools copy={copy} jump={paths.length?t=>void play(t):undefined} field={noteField} value={draft.notes} pt={pt} change={notes=>setDraft({...draft,notes})}/>
       <label><input type="checkbox" checked={draft.starred} onChange={e=>setDraft({...draft,starred:e.target.checked})}/>{pt?"Favorita":"Favorite"}</label>
     </div>
     {!!draft.notes&&<button onClick={()=>copy(draft.notes)}>{pt?"Copiar notas":"Copy notes"}</button>}

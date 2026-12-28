@@ -122,3 +122,11 @@ Use Atualizar biblioteca para reler as reuniões sem iniciar uma transcrição. 
 Abrir áudio usa o aplicativo padrão do sistema. Mostrar arquivo localiza a trilha. Também é possível abrir a pasta da reunião ou a biblioteca.
 
 Durante a reunião, abra Pendências antes de encerrar para conferir tópicos ainda não tratados e itens em aberto com seus responsáveis. Quando há duração planejada e pendências, o painel abre nos últimos cinco minutos. Marcar um tópico como tratado atualiza a pauta. Para desfazer, use Assuntos tratados no assistente.
+
+### Notas individuais e prazos personalizados
+
+Em Detalhes e anotações, abra Lista de notas. Cada linha com texto permite copiar, selecionar para edição e remover. A última remoção pode ser desfeita antes de outra edição. Use Salvar para gravar as mudanças. Se houver áudio e a linha começar com um horário entre colchetes, Ouvir trecho inicia a reprodução nesse instante.
+
+Use Outro prazo, informe de 1 a 3.650 dias e clique em Aplicar prazo. Antes da gravação, a contagem começa com a primeira transcrição local completa. Ao alterar o prazo de uma reunião existente, a contagem começa na alteração. A escolha de zero dias permite revisar a remoção imediatamente quando o áudio estiver elegível. A exclusão por prazo exige confirmação.
+
+Novas importações do Recorder preservam a preferência por reunião, inclusive Nunca apagar. Um prazo desconhecido mantém o áudio sem vencimento. A importação registra as trilhas copiadas e mantém o áudio protegido até uma transcrição local completa dessas trilhas. Os arquivos originais e as reuniões já importadas permanecem como estavam.
