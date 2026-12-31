@@ -24,6 +24,26 @@ struct App(
     Mutex<live::Live>,
 );
 
+fn recover_duration(root: &std::path::Path, id: &str) -> Option<u64> {
+    let folder = root.join(uuid::Uuid::parse_str(id).ok()?.to_string());
+    if root.is_symlink() || folder.is_symlink() {
+        return None;
+    }
+    ["mic.wav", "system.wav"]
+        .into_iter()
+        .filter_map(|name| platform::capture::recover_wav(&folder.join(name)).ok())
+        .max()
+}
+
+fn interrupt_capture(db: &Store, root: &std::path::Path, id: &str, now: i64) -> Result<(), String> {
+    let _ = screen::update_share(db, id, now, "");
+    db.interrupt(id).map_err(|e| e.to_string())?;
+    if let Some(ms) = recover_duration(root, id) {
+        db.recovered(id, ms).map_err(|e| e.to_string())?;
+    }
+    Ok(())
+}
+
 #[tauri::command]
 fn sessions(
     handle: tauri::AppHandle,
@@ -58,27 +78,28 @@ fn sessions(
                             (true, false) => "mic",
                             _ => "system",
                         };
-                        db.put(&session.id, "expected_tracks", expected)
-                            .map_err(|e| e.to_string())?;
+                        let lang = language.unwrap_or_default();
+                        let mut settings = vec![
+                            ("expected_tracks", expected.to_string()),
+                            ("language", lang.clone()),
+                        ];
                         let automatic = app.3.parent().and_then(models::invalid_saved).is_none()
                             && !options
                                 .as_ref()
                                 .is_some_and(|o| o["manualTranscription"] == true);
                         if let Some(plan) = options.as_ref().and_then(|o| o.get("plan")) {
                             if let Some(days) = plan["retentionDays"].as_i64() {
-                                db.put(&session.id, "retention_days", &days.to_string())
-                                    .map_err(|e| e.to_string())?;
+                                settings.push(("retention_days", days.to_string()));
                             }
-                            let saved = meeting::prepare(plan, automatic);
-                            db.put(&session.id, "assistant", &saved.to_string())
-                                .map_err(|e| e.to_string())?;
+                            settings
+                                .push(("assistant", meeting::prepare(plan, automatic).to_string()));
                         }
-                        if automatic {
-                            db.enqueue(&session.id).map_err(|e| e.to_string())?;
+                        if let Err(error) = db.configure_capture(&session.id, &settings, automatic)
+                        {
+                            drop(capture);
+                            interrupt_capture(&db, &app.3, &session.id, now)?;
+                            return Err(error.to_string());
                         }
-                        let lang = language.unwrap_or_default();
-                        db.put(&session.id, "language", &lang)
-                            .map_err(|e| e.to_string())?;
                         if automatic && live == Some(true) {
                             if let Ok(mut worker) = app.4.lock() {
                                 worker.start(
@@ -108,7 +129,7 @@ fn sessions(
                         worker.stop()
                     }
                     if let Err(e) = capture.close() {
-                        db.interrupt(key).map_err(|e| e.to_string())?;
+                        interrupt_capture(&db, &app.3, key, now)?;
                         return Err(e);
                     }
                 }
@@ -139,11 +160,8 @@ fn levels(
                 }
                 drop(active);
                 let _ = capture.close();
-                app.0
-                    .lock()
-                    .map_err(|_| "Storage unavailable")?
-                    .interrupt(&key)
-                    .map_err(|e| e.to_string())?;
+                let db = app.0.lock().map_err(|_| "Storage unavailable")?;
+                interrupt_capture(&db, &app.3, &key, app.1.now_ms())?;
                 return Err(e);
             }
         }
@@ -191,18 +209,7 @@ fn main() {
             let db = Store::open(&dir.join("demo.sqlite"))?;
             let meetings = dir.join("meetings");
             for id in db.interrupted_audio()? {
-                if uuid::Uuid::parse_str(&id).is_err() || meetings.is_symlink() {
-                    continue;
-                }
-                let folder = meetings.join(&id);
-                if folder.is_symlink() {
-                    continue;
-                }
-                let duration = ["mic.wav", "system.wav"]
-                    .into_iter()
-                    .filter_map(|name| platform::capture::recover_wav(&folder.join(name)).ok())
-                    .max();
-                if let Some(ms) = duration {
+                if let Some(ms) = recover_duration(&meetings, &id) {
                     db.recovered(&id, ms)?;
                 }
             }
@@ -911,4 +918,38 @@ fn add_source(
         return Err(e);
     }
     Ok(())
+}
+
+#[test]
+fn motor_failure_recovers_audio_and_closes_share_without_restart() {
+    let db = Store::open(std::path::Path::new(":memory:")).unwrap();
+    db.start(1000).unwrap();
+    let id = db.list(1000).unwrap().remove(0).id;
+    db.configure_capture(&id, &[("expected_tracks", "both".into())], true)
+        .unwrap();
+    screen::update_share(&db, &id, 1100, "Presenter").unwrap();
+    let root = std::env::temp_dir().join(uuid::Uuid::new_v4().to_string());
+    let dir = root.join(&id);
+    std::fs::create_dir_all(&dir).unwrap();
+    let spec = hound::WavSpec {
+        channels: 1,
+        sample_rate: 48000,
+        bits_per_sample: 16,
+        sample_format: hound::SampleFormat::Int,
+    };
+    for (name, count) in [("mic.wav", 24000), ("system.wav", 48000)] {
+        let mut writer = hound::WavWriter::create(dir.join(name), spec).unwrap();
+        for _ in 0..count {
+            writer.write_sample(10i16).unwrap();
+        }
+        writer.finalize().unwrap();
+    }
+    interrupt_capture(&db, &root, &id, 2100).unwrap();
+    let row = db.list(3000).unwrap().remove(0);
+    assert_eq!(row.duration_ms, 1000);
+    assert!(matches!(row.status, meeting_core::Status::Interrupted));
+    assert!(db.get(&id, "screens").unwrap().contains("share_end"));
+    assert_eq!(db.queue_state().unwrap(), vec![(id.clone(), 0)]);
+    assert!(!db.eligible(&id).unwrap());
+    std::fs::remove_dir_all(root).unwrap();
 }

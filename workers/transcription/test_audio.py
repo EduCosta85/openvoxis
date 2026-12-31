@@ -10,6 +10,34 @@ from transcribe import language_for, audio_parts, decode_parts
 
 
 class DecodeAudio(unittest.TestCase):
+    def test_vote_samples_no_more_than_twelve_windows_per_track(self):
+        import contextlib
+        import numpy as np
+        class Pcm:
+            def __init__(self, silent):
+                self.silent=silent
+                self.starts=[]
+                self.chunk=np.full(30*48000, 800, dtype="<i2").tobytes()
+            def pcm(self):return contextlib.nullcontext(self)
+            def getnchannels(self):return 1
+            def getsampwidth(self):return 2
+            def getframerate(self):return 48000
+            def getnframes(self):return 3600*48000
+            def setpos(self, start):self.starts.append(start)
+            def readframes(self, size):
+                return bytes(size*2) if self.silent and len(self.starts)==1 else self.chunk
+        mic,system=Pcm(True),Pcm(False)
+        model=Mock()
+        model.detect_language.side_effect=([("en",0.49,None)]*9 + [("pt",0.5,None)]*2
+                                           + [("pt",0.55,None)]*7 + [("en",0.95,None)]*5)
+        self.assertEqual(language_for(model,mic,None),"pt")
+        self.assertEqual(language_for(model,system,None),"en")
+        self.assertEqual(model.detect_language.call_count,23)
+        for path in (mic,system):
+            self.assertEqual(len(path.starts),12)
+            self.assertEqual(path.starts[0],0)
+            self.assertEqual(path.starts[-1],path.getnframes()-30*48000)
+
     def test_compact_import_nested_voice_sample_and_cleanup(self):
         import av
         import numpy as np

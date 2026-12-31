@@ -26,13 +26,13 @@ With Ollama running and a local model installed, run the following command from 
 
 For English, remove the -pt suffix from both file names and use English as the language. These tiny synthetic cases check event category and timing only. Inspect text, owner and quote separately. The assistant refines generic topics with explicit English and Portuguese phrasing and keeps short direct questions from timestamped speech. Review all suggestions before relying on them.
 
-New recordings retain the selected source set. Expiry is blocked if a requested track is missing or lacks recognized speech. Earlier recordings and imported files use the available tracks.
+New recordings retain the selected source set. Expiry is blocked if a requested track is missing or lacks recognized speech. New imports record their original track set. Older entries without this marker use available tracks.
 
 ### Reproducible assistant benchmark
 
-Run `python -m workers.assistant.benchmark tests/fixtures/bilingual.json --model qwen2.5:0.5b` with the selected model already available locally in Ollama. Six short synthetic meetings cover 24 labeled events. A match requires the same event type, a timestamp within six seconds, and at least one shared word. Each label can match only once. The report separates live results from combined live and final results. All returned quotes must occur literally in the source.
+Run `python -m workers.assistant.benchmark tests/fixtures/bilingual.json --model qwen2.5:0.5b` with the selected model already available locally in Ollama. Six short synthetic meetings cover 24 labeled events. A match requires the same event type, a timestamp within six seconds, and at least one shared word after common function words are excluded. Each label can match only once. The report separates live results from combined live and final results. All returned quotes must occur literally in the source.
 
-On the development cases, the local 0.5B model with explicit statement recovery matched 20 of 24 labels. It returned 20 suggestions both live and after combining live and final review. The matches included 9 of 12 Portuguese labels and 11 of 12 English labels. The scorer uses one-to-one matches and excludes retired items from both counts. The examples informed the heuristics. These figures measure regression behavior on that small set, not independent accuracy. They do not evaluate speaker attribution, factual interpretation, summarization quality or whether an owner is correct. Include unscripted, consented tests before recommending a model.
+Use `--by-kind` for category scores. The [functional audit](auditoria-funcional.md) reports separate development and first-run results. The scorer uses one-to-one matches and excludes retired items. It does not establish factual accuracy, speaker attribution or ownership.
 
 ## Incoming Teams presentations
 

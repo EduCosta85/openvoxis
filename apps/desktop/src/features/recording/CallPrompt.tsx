@@ -5,10 +5,22 @@ export function CallPrompt({pt,recording,ready,act}:{pt:boolean;recording:boolea
  const [enabled,setEnabled]=useState(localStorage.getItem("teams")==="true");
  const [ask,setAsk]=useState(false);
  const [error,setError]=useState("");
+ const current=useRef({act,ready,recording,ask,enabled});
+ current.current={act,ready,recording,ask,enabled};
+ const signal=useRef<boolean|undefined>(undefined);
+ const generation=useRef(0);
+ const checking=useRef(false);
+
+ // Keep the call edge across manual recording changes. Stopping a recording
+ // while the same call is still present must not prompt to start it again.
  useEffect(()=>{
+   generation.current++;
+   setAsk(false);
+ },[recording]);
+ useEffect(()=>{
+   signal.current=undefined;
    setAsk(false);
    if(!enabled)return;
-   let previous:boolean|undefined;
    let misses=0;
    let ended=false;
    let timer:ReturnType<typeof setTimeout>;
@@ -18,33 +30,42 @@ export function CallPrompt({pt,recording,ready,act}:{pt:boolean;recording:boolea
        if(ended)return;
        setError("");
        misses=detected?0:misses+1;
-       if(previous!==detected && (detected||misses>=2)){
-         setAsk(detected?!recording:previous===true&&recording);
-         previous=detected;
+       if(signal.current!==detected && (detected||misses>=2)){
+         generation.current++;
+         setAsk(detected?!current.current.recording:signal.current===true&&current.current.recording);
+         signal.current=detected;
        }
-     }catch(e){if(!ended){setAsk(false);setError(String(e));previous=undefined;misses=0}}
+     }catch(e){
+       if(!ended){
+         generation.current++;
+         setAsk(false);setError(String(e));signal.current=undefined;misses=0;
+       }
+     }
      if(!ended)timer=setTimeout(sample,10000);
    }
    void sample();
-   return ()=>{ended=true;clearTimeout(timer)}
- },[enabled,recording]);
- const current=useRef({act,ready,recording,ask});
- current.current={act,ready,recording,ask};
- const checking=useRef(false);
+   return ()=>{ended=true;generation.current++;clearTimeout(timer)}
+ },[enabled]);
+
  async function answer(action:string){
-   if(checking.current||!current.current.ask)return;
-   if(action==="dismiss"){setAsk(false);return}
+   if(!current.current.ask||!current.current.enabled)return;
+   if(action==="dismiss"){generation.current++;setAsk(false);return}
+   if(checking.current)return;
    if(action==="open"){await invoke("show_library").catch(e=>setError(String(e)));return}
    if(action!=="accept"||!current.current.ready)return;
    checking.current=true;
    const expected=current.current.recording;
+   const request=generation.current;
    try{
      const detected=await invoke<boolean>("teams");
      const latest=current.current;
+     if(request!==generation.current||!latest.enabled)return;
      if(latest.ask&&latest.ready&&latest.recording===expected&&detected!==expected)latest.act();
+     signal.current=detected;
      setAsk(false);
-   }catch(e){setError(String(e))}
-   finally{checking.current=false}
+   }catch(e){
+     if(request===generation.current){setAsk(false);signal.current=undefined;setError(String(e))}
+   }finally{checking.current=false}
  }
  useEffect(()=>{
    if(!ask||!enabled||typeof BroadcastChannel==="undefined")return;

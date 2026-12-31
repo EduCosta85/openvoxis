@@ -94,3 +94,17 @@ class ContextCards(unittest.TestCase):
         self.assertEqual(len(ranked),3)
         self.assertEqual(ranked[0],("Card · Priority","budget"))
         self.assertNotIn("Card · Private",dict(ranked))
+
+class BeforeSpeech(unittest.TestCase):
+    def test_chat_before_first_utterance_keeps_source_and_requires_evidence(self):
+        data = dict(model="test",language="English",transcript="",question="Where?",agenda="Paris")
+        answer = lambda *_: dict(answer="Paris",quote="Paris")
+        result = respond(data,answer)
+        self.assertEqual(result["answers"],[dict(answer="Paris",quote="Paris",source="Agenda")])
+        self.assertEqual(result["items"],[])
+        unsupported = dict(data,agenda="",recent=[{"question":"Where?", "answer":"Paris"}],
+                           cards=[dict(title="Private",body="Paris",collectionOnly=True)])
+        self.assertEqual(respond(unsupported,lambda *_: self.fail("No usable evidence"))["answers"],[])
+        self.assertEqual(respond(dict(data,agenda="London"),answer)["answers"],[])
+        with self.assertRaises(ValueError):
+            respond(dict(data,question=""),answer)

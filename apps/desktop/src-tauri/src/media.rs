@@ -352,7 +352,8 @@ pub fn remove_content(app: State<App>, id: String, scope: String) -> Result<(), 
         "mic" | "system" | "audio" => {
             let _lease = jobs::Transcription::acquire()?;
             remove_tracks(&dir, &scope)?;
-            Ok(())
+            db.tracks_removed(&key, &scope, imported_tracks(&dir).is_empty())
+                .map_err(err)
         }
         _ => Err("Invalid action".into()),
     }
@@ -502,7 +503,7 @@ pub fn retention(
             return Err("Linked directory".into());
         }
         remove_tracks(&dir, "audio")?;
-        db.put(&key, "expires", "-1").map_err(err)?;
+        db.tracks_removed(&key, "audio", true).map_err(err)?;
         deleted = true;
     }
     Ok(

@@ -8,6 +8,14 @@ w.TextEncoder=TextEncoder;
 w.TextDecoder=TextDecoder;
 w.HTMLMediaElement.prototype.pause=()=>{};
 let openedMedia,row,plan,extras={},edited,reported,copied;
+const teamsMode=process.argv.includes("--teams");
+let detected=false, nextSample, holdCheck=false, releaseCheck;
+const timeout=w.setTimeout.bind(w);
+w.setTimeout=(fn,ms,...args)=>{
+ if(teamsMode&&ms===10000){nextSample=fn;return timeout(()=>{},60000)}
+ return timeout(fn,ms,...args);
+};
+const motor=process.argv.includes("--motor");
 const queued=process.argv.includes("--queue");
 let cancel,activeKey;
 Object.defineProperty(w.navigator,"language",{value:"en-US"});
@@ -23,7 +31,7 @@ let liveRows=[],clock=0,delayed=false;
 const intervals=new Map();
 const schedule=w.setInterval.bind(w);
 w.setInterval=(fn,ms,...args)=>{
- if(ms===1500||ms===5000){intervals.set(ms,fn);return schedule(()=>{},60000)}
+ if(ms===300||ms===1500||ms===5000){intervals.set(ms,fn);return schedule(()=>{},60000)}
  return schedule(fn,ms,...args);
 };
 const monotonic=w.performance.now.bind(w.performance);
@@ -58,7 +66,7 @@ w.__TAURI_INTERNALS__={convertFileSrc:path=>"file://"+path,transformCallback:()=
   case "voice_bank":
     if(a.id){assert.equal(a.id,speaker);speakerName=a.name}
     return [[speaker,speakerName]];
-  case "queue_state":return queued&&row?.status==="completed"?[[row.id,0]]:[];
+  case "queue_state":return (motor&&row?.status==="interrupted")||(queued&&row?.status==="completed")?[[row.id,0]]:[];
   case "describe_frame":
     activeKey=a.key;assert.ok(activeKey);
     return new Promise((_,reject)=>{cancel=reject});
@@ -79,8 +87,20 @@ w.__TAURI_INTERNALS__={convertFileSrc:path=>"file://"+path,transformCallback:()=
     assert.equal(a.key,activeKey);
     cancel("Cancelled");return;
   case "diagnostics":return {platform:"macos",queue:0,ffmpeg:true,preferenceError:broken?"bad preference":null};
+  case "teams":
+    if(holdCheck)return new Promise(resolve=>{releaseCheck=resolve});
+    return detected;
+  case "levels":
+    if(motor){row={...row,status:"interrupted",duration_ms:1200};throw "Synthetic capture failure"}
+    return [];
   case "sessions":
     if(a.action==="start"){
+     if(broken){
+       assert.ok(a.mic&&a.system);
+       assert.equal(a.options.manualTranscription,true);
+       assert.equal(a.live,false);
+       assert.equal(a.options.plan.model,"");
+     }
      plan=a.options.plan;
      row={id:"dd83e3ab-1360-4040-b3c8-19ce3afe398e",title:"Synthetic",status:"running",tags:"",notes:"",transcript:"",duration_ms:0,started_ms:Date.now()};
      extras.assistant=JSON.stringify({...plan,reviewModel:plan.automatic&&plan.model||undefined,background:!!plan.model,covered:[],items:[],chat:[]});
@@ -94,6 +114,11 @@ w.__TAURI_INTERNALS__={convertFileSrc:path=>"file://"+path,transformCallback:()=
   case "live_text":return [liveRows,"",delayed];
   case "open_media":openedMedia=a;return true;
   case "assistant":
+    if(a.request.question==="Which topic?"){
+      assert.equal(a.request.transcript,"");
+      assert.equal(a.request.agenda,"First\nSecond");
+      return {answers:[{answer:"First",quote:"First",source:"Agenda"}]};
+    }
     if(a.request.metadata){
       assert.equal(a.request.endpoint,"http://127.0.0.1:5001");
       if(a.request.listModels){assert.equal(a.request.transcript,"");return ["demo"]}
@@ -139,12 +164,58 @@ async function waitFor(tag,text){
 const click=async el=>{assert.ok(el);el.click();await wait()};
 const input=async(el,v)=>{Object.getOwnPropertyDescriptor(Object.getPrototypeOf(el),"value").set.call(el,v);el.dispatchEvent(new w.Event("input",{bubbles:true}));await wait()};
 async function run(){
+ if(broken)w.localStorage.setItem("zone","Unknown/Synthetic");
  w.eval(source);await wait(400);
+ if(teamsMode){
+   await click(find("label","Microphone").querySelector("input"));
+   await click(find("label","Teams meeting prompts").querySelector("input"));
+   const sample=async value=>{detected=value;await nextSample();await wait()};
+   await sample(true);
+   assert.ok(find("button","Yes"));assert.equal(row,undefined);
+   await click(find("button","Not now"));
+   await sample(true);assert.equal(find("button","Yes"),undefined);
+   await sample(false);await sample(false);await sample(true);
+   detected=false;
+   await click(find("button","Yes"));assert.equal(row,undefined);
+   await sample(true);
+   holdCheck=true;
+   await click(find("button","Yes"));
+   await click(find("button","Not now"));
+   releaseCheck(true);await wait();holdCheck=false;
+   assert.equal(row,undefined);
+   await sample(false);await sample(false);await sample(true);
+   await click(find("button","Yes"));assert.equal(row.status,"running");
+   await sample(false);assert.equal(find("button","Yes"),undefined);
+   await sample(false);assert.ok(find("button","Yes"));
+   await sample(true);assert.equal(find("button","Yes"),undefined);
+   await click(find("button","Stop recording"));
+   await sample(true);assert.equal(find("button","Yes"),undefined);
+   assert.equal(row.status,"completed");
+   return;
+ }
+ if(motor){
+   await click(find("label","Microphone").querySelector("input"));
+   await click(await waitFor("button","Record"));
+   await waitFor("button","Stop recording");
+   intervals.get(300)();await wait();
+   assert.match(doc.body.textContent,/Synthetic capture failure/);
+   assert.equal(find("button","Stop recording"),undefined);
+   await click(await waitFor("button","Retry pending"));
+   await click(await waitFor("button","Cancel transcription"));
+   assert.ok(find("button","Resume queue"));
+   return;
+ }
  if(broken){
    assert.match(doc.body.textContent,/bad preference/);
+   assert.match(doc.body.textContent,/Invalid saved time zone/);
+   assert.equal(w.localStorage.getItem("zone"),"Unknown/Synthetic");
+   await click(find("button","Keep system time zone"));
+   assert.equal(w.localStorage.getItem("zone"),null);
    await click(find("button","Select both tracks"));
    assert.equal(find("label","Record without automatic").querySelector("input").checked,true);
    assert.equal(find("label","Live text"),undefined);
+   await click([...doc.querySelectorAll("button")].find(b=>b.textContent==="Record"));
+   assert.equal(row.status,"running");
    return;
  }
  if(!queued){
@@ -228,6 +299,11 @@ async function run(){
  await click(find("summary","Assistant and chat"));
  assert.deepEqual(JSON.parse(extras.assistant).covered,["First"]);
  if(!queued){
+   await input(doc.querySelector('input[placeholder="Ask about this meeting"]'),"Which topic?");
+   await click(find("button","Ask"));
+   assert.equal(JSON.parse(extras.assistant).chat[0].source,"Agenda");
+   await click(find("button","Clear chat"));
+   assert.deepEqual(JSON.parse(extras.assistant).chat,[]);
    const panel=find("summary","Prepare context from the agenda").parentElement;
    await click(panel.querySelector("summary"));
    const connector=panel.querySelector("select");
@@ -297,6 +373,14 @@ async function run(){
  assert.match(doc.body.textContent,/deadline changed/);
  await click(find("button","Refresh"));
  await click(find("summary","Details and notes"));
+ const beforeFilter=find("label","Notes").querySelector("textarea");
+ await input(beforeFilter,"Unsaved review");
+ const search=doc.querySelector('input[placeholder="Search meetings"]');
+ await input(search,"nonexistent meeting");
+ assert.ok(!beforeFilter.isConnected);
+ await input(search,"");
+ await click(await waitFor("summary","Details and notes"));
+ assert.equal(find("label","Notes").querySelector("textarea").value,"Unsaved review");
  const tracks=[...doc.querySelectorAll(".track audio")];
  assert.equal(tracks.length,2);
  for(const [index,track] of tracks.entries()){
@@ -360,4 +444,4 @@ async function run(){
  await click(find("button","Export HTML"));
  assert.equal(reported.open,true);assert.match(reported.content,/\[x\] First/);
 }
-run().then(()=>{assert.deepEqual(errors,[]);console.log("UI OK",broken?"recovery":queued?"queue cancellation":"agenda, timer, capture, turns, export");process.exit(0)}).catch(e=>{console.error(String(e.stack).slice(0,350),errors,doc.body.textContent.slice(-750));process.exit(1)});
+run().then(()=>{assert.deepEqual(errors,[]);console.log("UI OK",teamsMode?"Teams prompts":motor?"motor failure":broken?"recovery":queued?"queue cancellation":"agenda, timer, capture, turns, export");process.exit(0)}).catch(e=>{console.error(String(e.stack).slice(0,350),errors,doc.body.textContent.slice(-750));process.exit(1)});

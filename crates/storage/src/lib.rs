@@ -59,6 +59,21 @@ impl Store {
         )?;
         Ok(())
     }
+    pub fn configure_capture(
+        &self,
+        id: &str,
+        settings: &[(&str, String)],
+        automatic: bool,
+    ) -> Result<()> {
+        let tx = self.0.unchecked_transaction()?;
+        for (key, value) in settings {
+            self.put(id, key, value)?;
+        }
+        if automatic {
+            self.enqueue(id)?;
+        }
+        tx.commit()
+    }
     pub fn interrupt(&self, id: &str) -> Result<()> {
         self.0.execute(
             "UPDATE demos SET state='interrupted' WHERE id=?1 AND state='running'",
@@ -338,6 +353,23 @@ impl Store {
             .prepare("SELECT id,label,pair FROM voices ORDER BY rowid")?;
         let rows = q.query_map([], |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?)))?;
         rows.collect()
+    }
+    /// Sample pointers belong to individual tracks. Identity embeddings belong
+    /// to the voice library and may still be used by other meetings.
+    pub fn tracks_removed(&self, id: &str, scope: &str, empty: bool) -> Result<()> {
+        if !matches!(scope, "audio" | "mic" | "system") {
+            return Err(rusqlite::Error::InvalidQuery);
+        }
+        let tx = self.0.unchecked_transaction()?;
+        tx.execute(
+            "DELETE FROM examples WHERE session=?1 AND (?2 OR channel=?3)",
+            params![id, empty, scope],
+        )?;
+        if empty {
+            tx.execute("DELETE FROM queue WHERE id=?1", [id])?;
+            self.put(id, "expires", "-1")?;
+        }
+        tx.commit()
     }
     pub fn examples(&self, key: &str) -> Result<Vec<(String, String, u64, u64)>> {
         let mut query=self.0.prepare("SELECT session,channel,start,length FROM examples WHERE voice=?1 ORDER BY length DESC,rowid DESC")?;
@@ -716,4 +748,60 @@ fn migrates_old_voice_examples_and_keeps_three_per_session() {
         assert!(db.examples(key).unwrap().is_empty());
     }
     std::fs::remove_file(path).unwrap();
+}
+
+#[test]
+fn failed_queue_insert_rolls_back_capture_settings() {
+    let db = Store::open(Path::new(":memory:")).unwrap();
+    db.start(0).unwrap();
+    let id = &db.list(0).unwrap()[0].id;
+    db.0.execute_batch("CREATE TRIGGER fail_queue BEFORE INSERT ON queue BEGIN SELECT RAISE(ABORT,'fixture'); END;").unwrap();
+    let values = [
+        ("expected_tracks", "both".to_owned()),
+        ("language", "pt".to_owned()),
+    ];
+    assert!(db.configure_capture(id, &values, true).is_err());
+    assert!(db.get(id, "expected_tracks").unwrap().is_empty());
+    db.configure_capture(id, &values, false).unwrap();
+    assert_eq!(db.get(id, "language").unwrap(), "pt");
+    assert!(db.queue_state().unwrap().is_empty());
+}
+
+#[test]
+fn deleting_tracks_retains_text_and_identity_but_retires_unused_work() {
+    let mut db = Store::open(Path::new(":memory:")).unwrap();
+    db.start(0).unwrap();
+    let id = &db.list(1).unwrap()[0].id;
+    db.stop(id, 2000).unwrap();
+    let voice = "voice-abcdef";
+    db.publish_voices(
+        id,
+        "Original",
+        vec![(voice.into(), "[]".into())],
+        [(
+            voice.into(),
+            vec![("mic".into(), 0, 1500), ("system".into(), 100, 1200)],
+        )]
+        .into(),
+    )
+    .unwrap();
+    db.put(id, "screens", "[]").unwrap();
+    db.put(id, "expires", "123").unwrap();
+    db.enqueue(id).unwrap();
+    db.tracks_removed(id, "mic", false).unwrap();
+    assert_eq!(
+        db.examples(voice).unwrap(),
+        vec![(id.clone(), "system".to_string(), 100, 1200)]
+    );
+    assert_eq!(db.get(id, "expires").unwrap(), "123");
+    assert_eq!(db.queue_state().unwrap().len(), 1);
+    db.tracks_removed(id, "system", true).unwrap();
+    assert!(db.examples(voice).unwrap().is_empty());
+    assert!(db.queue_state().unwrap().is_empty());
+    assert_eq!(db.get(id, "expires").unwrap(), "-1");
+    assert_eq!(db.get(id, "screens").unwrap(), "[]");
+    assert_eq!(db.list(3).unwrap()[0].transcript, "Original");
+    db.delete(id).unwrap();
+    assert_eq!(db.get(id, "screens").unwrap(), "");
+    assert_eq!(db.voices().unwrap().len(), 1);
 }

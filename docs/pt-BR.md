@@ -117,7 +117,7 @@ Em Diagnóstico local, abra Importar ajustes do Recorder e selecione o arquivo c
 
 ### Biblioteca e encerramento
 
-Use Atualizar biblioteca para reler as reuniões sem iniciar uma transcrição. A busca também aceita o identificador da reunião. As contagens de favoritas, notas e tags consideram a biblioteca inteira, sem a gravação em andamento. Separe tags por vírgula e clique no × para remover uma delas. Salvar consolida grafias que só diferem por maiúsculas e minúsculas. Salve antes de filtrar uma reunião para fora da lista.
+Use Atualizar biblioteca para reler as reuniões sem iniciar uma transcrição. A busca também aceita o identificador da reunião. As contagens de favoritas, notas e tags consideram a biblioteca inteira, sem a gravação em andamento. Separe tags por vírgula e clique no × para remover uma delas. Salvar consolida grafias que só diferem por maiúsculas e minúsculas. Os rascunhos sobrevivem à filtragem enquanto a biblioteca estiver aberta. Clique em Salvar antes de sair.
 
 Abrir áudio usa o aplicativo padrão do sistema. Mostrar arquivo localiza a trilha. Também é possível abrir a pasta da reunião ou a biblioteca.
 
@@ -130,3 +130,5 @@ Em Detalhes e anotações, abra Lista de notas. Cada linha com texto permite cop
 Use Outro prazo, informe de 1 a 3.650 dias e clique em Aplicar prazo. Antes da gravação, a contagem começa com a primeira transcrição local completa. Ao alterar o prazo de uma reunião existente, a contagem começa na alteração. A escolha de zero dias permite revisar a remoção imediatamente quando o áudio estiver elegível. A exclusão por prazo exige confirmação.
 
 Novas importações do Recorder preservam a preferência por reunião, inclusive Nunca apagar. Um prazo desconhecido mantém o áudio sem vencimento. A importação registra as trilhas copiadas e mantém o áudio protegido até uma transcrição local completa dessas trilhas. Os arquivos originais e as reuniões já importadas permanecem como estavam.
+
+Consulte a [auditoria funcional](auditoria-funcional.md) para conferir os testes, limites e resultados por categoria.

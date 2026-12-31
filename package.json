@@ -5,7 +5,7 @@
   "scripts": {
     "desktop": "pnpm --filter @openvoxis/desktop tauri dev",
     "build": "pnpm --filter @openvoxis/desktop build",
-    "test:desktop": "node tests/desktop-smoke.cjs && node tests/desktop-smoke.cjs --broken && node tests/desktop-smoke.cjs --queue"
+    "test:desktop": "node tests/desktop-smoke.cjs && node tests/desktop-smoke.cjs --broken && node tests/desktop-smoke.cjs --queue && node tests/desktop-smoke.cjs --motor && node tests/desktop-smoke.cjs --teams"
   },
   "license": "Apache-2.0",
   "devDependencies": {

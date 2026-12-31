@@ -58,3 +58,20 @@ class Replay(unittest.TestCase):
         lines = [f"[{s//60:02}:{s%60:02}] A: continuing" for s in range(0, 96, 5)]
         replay("\n".join(lines), "fixture", "en", 0, generate)
         self.assertEqual(batches, [lines[:18], lines[18:], lines])
+
+    def test_unrelated_tasks_do_not_match_on_shared_articles_or_pronouns(self):
+        for first, second in [("I will send the budget", "I will test the build"),
+                              ("Eu vou revisar o contrato", "Eu vou preparar o almoço")]:
+            item = dict(kind="task", at=8, text=first)
+            self.assertEqual(evaluate([item],[dict(item,text=second)])["matches"],0)
+
+    def test_each_category_has_its_own_false_positives_and_omissions(self):
+        from workers.assistant.benchmark import benchmark
+        a = dict(kind="task",at=0,text="ship",quote="ship",phase="live")
+        b = dict(a,kind="decision",text="wait",quote="wait")
+        cases = [dict(transcript="ship or wait",language="English",labels=[a,dict(b,kind="question")])]
+        scores = benchmark(cases,"fixture",lambda *_:[a,b],by_kind=True)
+        self.assertEqual(scores["all/live/task"]["matched"],1)
+        self.assertEqual(scores["all/live/decision"]["precision"],0)
+        self.assertEqual(scores["all/live/question"]["recall"],0)
+        self.assertEqual(scores["all/live"]["precision"],0.5)

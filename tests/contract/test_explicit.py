@@ -147,3 +147,24 @@ class BilingualTurns(unittest.TestCase):
         for metric in benchmark(cases, "fixture", run).values():
             self.assertEqual(metric["expected"], metric["matched"])
             self.assertEqual(metric["returned"], metric["matched"])
+
+    def test_explicit_clarifications_and_indirect_agreements(self):
+        for text,kind in [
+            ("Para esclarecer, o código é interno.","clarification"),
+            ("In other words, only reviewers may edit.","clarification"),
+            ("Ficou combinado que o envio será na terça.","decision"),
+            ("Noon is the time we agreed on.","decision"),
+            ("We settled on a shorter pilot.","decision"),
+            ("Deixe comigo que eu reviso as notas.","task"),
+            ("Ficou combinado que o prazo muda?","question"),
+        ]:
+            self.assertEqual(self.collect("[00:00] Jo: "+text),[kind])
+        for text in ("Acho que ficou combinado que eu ligo.", "Deixa comigo que eu não vou.",
+                     "Perhaps we settled on that.", "That is not the date we agreed on."):
+            self.assertEqual(self.collect("[00:00] Jo: "+text),[])
+
+    def test_owner_must_not_come_from_a_different_sentence(self):
+        from workers.assistant.local import verified
+        item=dict(kind="task",owner="Kim",text="Prepare report",quote="I will prepare the report.")
+        transcript="[00:02] Jo: Kim is absent. I will prepare the report."
+        self.assertEqual(list(verified([item],transcript))[0]["owner"],"")

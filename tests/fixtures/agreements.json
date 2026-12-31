@@ -1,0 +1,116 @@
+[
+  {
+    "language": "Portuguese",
+    "transcript": "[00:00] Ana: A gente precisa conversar sobre o estoque.\n[00:14] Jo: Ficou combinado que a contagem será na quarta.\n[00:28] Ana: Deixa comigo que eu aviso o pessoal.\n[00:42] Jo: Quanto tempo vai levar?",
+    "labels": [
+      {
+        "kind": "topic",
+        "text": "A gente precisa conversar sobre o estoque.",
+        "at": 0
+      },
+      {
+        "kind": "decision",
+        "text": "Ficou combinado que a contagem será na quarta.",
+        "at": 14
+      },
+      {
+        "kind": "task",
+        "text": "Deixa comigo que eu aviso o pessoal.",
+        "at": 28
+      },
+      {
+        "kind": "question",
+        "text": "Quanto tempo vai levar?",
+        "at": 42
+      }
+    ]
+  },
+  {
+    "language": "English",
+    "transcript": "[00:00] Ana: Today we're looking at travel costs.\n[00:14] Jo: Friday is the deadline we settled on.\n[00:28] Ana: I'll send the new numbers tonight.\n[00:42] Jo: Are we including hotels?",
+    "labels": [
+      {
+        "kind": "topic",
+        "text": "Today we're looking at travel costs.",
+        "at": 0
+      },
+      {
+        "kind": "decision",
+        "text": "Friday is the deadline we settled on.",
+        "at": 14
+      },
+      {
+        "kind": "task",
+        "text": "I'll send the new numbers tonight.",
+        "at": 28
+      },
+      {
+        "kind": "question",
+        "text": "Are we including hotels?",
+        "at": 42
+      }
+    ]
+  },
+  {
+    "language": "Portuguese",
+    "transcript": "[00:00] Ana: O assunto de hoje é acessibilidade.\n[00:14] Jo: Eu vou testar o leitor de tela.\n[00:28] Ana: Quem valida as mudanças?\n[00:42] Jo: Decidimos adiar a publicação.",
+    "labels": [
+      {
+        "kind": "topic",
+        "text": "O assunto de hoje é acessibilidade.",
+        "at": 0
+      },
+      {
+        "kind": "task",
+        "text": "Eu vou testar o leitor de tela.",
+        "at": 14
+      },
+      {
+        "kind": "question",
+        "text": "Quem valida as mudanças?",
+        "at": 28
+      },
+      {
+        "kind": "decision",
+        "text": "Decidimos adiar a publicação.",
+        "at": 42
+      }
+    ]
+  },
+  {
+    "language": "English",
+    "transcript": "[00:00] Ana: The server is blocked.\n[00:14] Jo: Who owns the migration?\n[00:28] Ana: I will update the notes.\n[00:42] Jo: We agreed to keep both versions.",
+    "labels": [
+      {
+        "kind": "topic",
+        "text": "The server is blocked.",
+        "at": 0
+      },
+      {
+        "kind": "question",
+        "text": "Who owns the migration?",
+        "at": 14
+      },
+      {
+        "kind": "task",
+        "text": "I will update the notes.",
+        "at": 28
+      },
+      {
+        "kind": "decision",
+        "text": "We agreed to keep both versions.",
+        "at": 42
+      }
+    ]
+  },
+  {
+    "language": "Portuguese",
+    "transcript": "[00:00] Ana: Bom dia, tudo bem por aí.\n[00:14] Jo: Nunca decidimos mudar de sala.",
+    "labels": []
+  },
+  {
+    "language": "English",
+    "transcript": "[00:00] Ana: Thanks for joining everyone.\n[00:14] Jo: I cannot take care of the catering.",
+    "labels": []
+  }
+]

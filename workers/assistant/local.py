@@ -54,6 +54,18 @@ def explicit_kind(quote):
         return "topic"
     if re.search(r"\b(?:might|possibly|could|but|mas|depending on|dependendo|quem sabe|a menos que|poderia)\b", speech):
         return "topic"
+    if re.match(r"(?:(?:just )?to clarify|for clarity|(?:só )?para esclarecer|esclarecendo|"
+                r"ou seja|in other words)[,:]?\s+\w", speech):
+        return "clarification"
+    if re.match(r"(?:(?:ficou|está) (?:combinado|definido|acertado|acordado) que|"
+                r"(?:nós )?(?:combinamos|acordamos) que|"
+                r"we (?:have )?(?:settled on|agreed that|decided that))\s+\w", speech):
+        return "decision"
+    if re.fullmatch(r"[^,;]{1,120} (?:is|was) the (?:date|deadline|plan|option|price|time) "
+                    r"we (?:agreed|settled|decided) on[.!]?", speech):
+        return "decision"
+    if re.match(r"(?:deixa|deixe) comigo[, ]+que eu (?!não\b)\w+\s+\w", speech):
+        return "task"
     if re.match(r"(?:i (?:can|will) (?:take care of|take responsibility for|handle)|"
                 r"(?:eu )?(?:posso|vou) (?:cuidar d[aeo]s?|assumir))\s+\w", speech):
         return "task"
@@ -149,7 +161,10 @@ def verified(items, transcript):
                 kind, quote, text = literal, cited_text, sentence
         elif kind == "topic":
             kind = explicit_kind(quote)
-        if kind != "task" or not owner or not re.search(r"(?<!\w)" + re.escape(owner) + r"(?!\w)", line) or re.fullmatch(
+        owner_evidence = line
+        if len(evidence)==1:
+            owner_evidence = line.partition(": ")[0]+": "+evidence[0][0]
+        if kind != "task" or not owner or len(matches)!=1 or not re.search(r"(?<!\w)" + re.escape(owner) + r"(?!\w)", owner_evidence) or re.fullmatch(
                 r"(?:system|mic|microphone|sistema|microfone|voice-[a-f0-9-]+|speaker[ _-]*\d+)", owner, re.I):
             owner = ""
         if text.casefold() in seen or (kind, quote.casefold()) in cited:
@@ -243,9 +258,11 @@ def report_step(stage, position=0, total=0):
 
 def respond(data, generate=run, progress=None):
     transcript = data["transcript"]
-    if not transcript.strip():
-        raise ValueError("A transcript is required")
     question = data.get("question", "").strip()
+    if not transcript.strip():
+        if not question:
+            raise ValueError("A transcript is required")
+        transcript = ""
     result = {"items": [], "tags": [], "title": "", "answers": []}
     chunks = [("Meeting", fragment) for fragment in windows(transcript)]
     if question:
@@ -255,6 +272,10 @@ def respond(data, generate=run, progress=None):
     evidence = [(name, text) for name, text in meeting_evidence(data) if text.strip()] if question else []
     if question:
         evidence.extend(card_context(data, question, True))
+        if not chunks:
+            if not evidence:
+                return result
+            chunks.append(("Meeting", ""))
     seen = set()
     for index, (source, part) in enumerate(chunks, 1):
         if progress:

@@ -78,8 +78,11 @@ def evaluate(found, labels, window=60):
     """Match each eligible prediction and reference at most once, independent of order."""
     from collections import deque
     found, labels = visible(found), visible(labels)
+    # Function words alone cannot establish that two events mean the same thing.
+    ignored = set(("a an and are as at be by can do for from have i in is it of on or that the to we will with "
+                   "ao aos as com da das de do dos e em eu na nas no nos o os ou para por que um uma vamos vou é").split())
     def words(item):
-        return set(re.findall(r"\w+", item["text"].casefold()))
+        return set(re.findall(r"\w+", item["text"].casefold())) - ignored
 
     vocabulary = [words(label) for label in labels]
     neighbors = []

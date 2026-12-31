@@ -1,0 +1,168 @@
+[
+  {
+    "language": "Portuguese",
+    "transcript": "[00:00] Ana: Hoje estamos discutindo o manual de atendimento.\n[00:14] Jo: Para esclarecer, a versão antiga continua válida.\n[00:28] Ana: Em que dia a gente troca os arquivos?\n[00:42] Jo: Eu envio os novos arquivos antes do almoço.",
+    "labels": [
+      {
+        "kind": "topic",
+        "text": "Hoje estamos discutindo o manual de atendimento.",
+        "at": 0
+      },
+      {
+        "kind": "clarification",
+        "text": "Para esclarecer, a versão antiga continua válida.",
+        "at": 14
+      },
+      {
+        "kind": "question",
+        "text": "Em que dia a gente troca os arquivos?",
+        "at": 28
+      },
+      {
+        "kind": "task",
+        "text": "Eu envio os novos arquivos antes do almoço.",
+        "at": 42
+      }
+    ]
+  },
+  {
+    "language": "English",
+    "transcript": "[00:00] Ana: Our topic today is network availability.\n[00:14] Jo: We decided that the maintenance will start at midnight.\n[00:28] Ana: To clarify, only guest access is affected.\n[00:42] Jo: I'll prepare the notice for visitors.",
+    "labels": [
+      {
+        "kind": "topic",
+        "text": "Our topic today is network availability.",
+        "at": 0
+      },
+      {
+        "kind": "decision",
+        "text": "We decided that the maintenance will start at midnight.",
+        "at": 14
+      },
+      {
+        "kind": "clarification",
+        "text": "To clarify, only guest access is affected.",
+        "at": 28
+      },
+      {
+        "kind": "task",
+        "text": "I'll prepare the notice for visitors.",
+        "at": 42
+      }
+    ]
+  },
+  {
+    "language": "Portuguese",
+    "transcript": "[00:00] Ana: A escolha final foi o fornecedor regional.\n[00:14] Jo: Fico responsável por confirmar a quantidade.\n[00:28] Ana: Ou seja, são cinquenta peças por loja.\n[00:42] Jo: Ainda temos verba para o frete?",
+    "labels": [
+      {
+        "kind": "decision",
+        "text": "A escolha final foi o fornecedor regional.",
+        "at": 0
+      },
+      {
+        "kind": "task",
+        "text": "Fico responsável por confirmar a quantidade.",
+        "at": 14
+      },
+      {
+        "kind": "clarification",
+        "text": "Ou seja, são cinquenta peças por loja.",
+        "at": 28
+      },
+      {
+        "kind": "question",
+        "text": "Ainda temos verba para o frete?",
+        "at": 42
+      }
+    ]
+  },
+  {
+    "language": "English",
+    "transcript": "[00:00] Ana: What time should the doors open?\n[00:14] Jo: We picked nine in the morning.\n[00:28] Ana: I will schedule a rehearsal.\n[00:42] Jo: That means the crew needs to arrive earlier.",
+    "labels": [
+      {
+        "kind": "question",
+        "text": "What time should the doors open?",
+        "at": 0
+      },
+      {
+        "kind": "decision",
+        "text": "We picked nine in the morning.",
+        "at": 14
+      },
+      {
+        "kind": "task",
+        "text": "I will schedule a rehearsal.",
+        "at": 28
+      },
+      {
+        "kind": "clarification",
+        "text": "That means the crew needs to arrive earlier.",
+        "at": 42
+      }
+    ]
+  },
+  {
+    "language": "Portuguese",
+    "transcript": "[00:00] Ana: O tema de hoje é o inventário.\n[00:14] Jo: Quem tem a chave do depósito?\n[00:28] Ana: Decidimos contar tudo na sexta-feira.\n[00:42] Jo: Vou preparar a planilha de contagem.",
+    "labels": [
+      {
+        "kind": "topic",
+        "text": "O tema de hoje é o inventário.",
+        "at": 0
+      },
+      {
+        "kind": "question",
+        "text": "Quem tem a chave do depósito?",
+        "at": 14
+      },
+      {
+        "kind": "decision",
+        "text": "Decidimos contar tudo na sexta-feira.",
+        "at": 28
+      },
+      {
+        "kind": "task",
+        "text": "Vou preparar a planilha de contagem.",
+        "at": 42
+      }
+    ]
+  },
+  {
+    "language": "English",
+    "transcript": "[00:00] Ana: Let's talk about next quarter's staffing.\n[00:14] Jo: For clarity, the interns are included.\n[00:28] Ana: How many desks are free?\n[00:42] Jo: We agreed to move upstairs.",
+    "labels": [
+      {
+        "kind": "topic",
+        "text": "Let's talk about next quarter's staffing.",
+        "at": 0
+      },
+      {
+        "kind": "clarification",
+        "text": "For clarity, the interns are included.",
+        "at": 14
+      },
+      {
+        "kind": "question",
+        "text": "How many desks are free?",
+        "at": 28
+      },
+      {
+        "kind": "decision",
+        "text": "We agreed to move upstairs.",
+        "at": 42
+      }
+    ]
+  },
+  {
+    "language": "Portuguese",
+    "transcript": "[00:00] Ana: Boa tarde a todos.\n[00:14] Jo: Não posso assumir a coordenação.",
+    "labels": []
+  },
+  {
+    "language": "English",
+    "transcript": "[00:00] Ana: Many thanks for your time.\n[00:14] Jo: We did not agree to extend the contract.",
+    "labels": []
+  }
+]

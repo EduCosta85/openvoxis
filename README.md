@@ -6,7 +6,7 @@ Local-first meeting intelligence for macOS and Windows.
 
 Capture is experimental. Test your device and permissions before relying on it. Images are added only on request. Review audio deadlines before deleting media. No cloud account is required.
 
-[Português](docs/pt-BR.md) · [Architecture](docs/architecture.md) · [Contributing](CONTRIBUTING.md)
+[Português](docs/pt-BR.md) · [Functional audit (PT-BR)](docs/auditoria-funcional.md) · [Architecture](docs/architecture.md) · [Contributing](CONTRIBUTING.md)
 
 ## Run locally
 

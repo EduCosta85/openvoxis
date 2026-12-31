@@ -25,6 +25,8 @@ function duration(ms: number) {
     .map(n => String(n).padStart(2, "0")).join(":");
 }
 
+type Draft=Pick<Session,'title'|'notes'|'tags'|'starred'>;
+
 export function Simulator() {
   const [lang, setLang] = useState<keyof typeof messages>(
     navigator.language.startsWith("pt") ? "pt-BR" : "en"
@@ -64,18 +66,26 @@ export function Simulator() {
   type Meter=[number,boolean,string|null,boolean];
   const [levels,setLevels] = useState<Meter[]>([]);
   const [metrics,setMetrics]=useState(false);
-  const [zone,setZone]=useState(localStorage.getItem("zone")||"");
-  const zones=Intl.supportedValuesOf("timeZone");
+  const [savedZone,setZone]=useState(localStorage.getItem("zone")||"");
+  const zones=useMemo(()=>Intl.supportedValuesOf("timeZone"),[]);
+  const invalidZone=useMemo(()=>{
+    if(!savedZone)return false;
+    try{new Intl.DateTimeFormat(undefined,{timeZone:savedZone});return false}
+    catch{return true}
+  },[savedZone]);
+  const zone=invalidZone?"":savedZone;
   const [checks,setChecks]=useState<{preferenceError?:string;platform:string;queue:number;model?:string;liveModel?:string;liveError?:string;worker?:string;ffmpeg:boolean;voices:boolean|null}>();
+  const [diagnosticError,setDiagnosticError]=useState("");
   const blocked=useRef(true);
   async function check(){
     try{
       const result=await invoke<NonNullable<typeof checks>>("diagnostics");
       blocked.current=!!result.preferenceError;
-      setChecks(result);
-    }catch(e){blocked.current=true;setWarning(String(e));}
+      setDiagnosticError("");setChecks(result);
+    }catch(e){blocked.current=true;setDiagnosticError(String(e));}
   }
-  const recovery=!!checks?.preferenceError;
+  const recovery=!!diagnosticError||!!checks?.preferenceError;
+  const drafts=useRef(new Map<string,Draft>());
   const [rows, setRows] = useState<Session[]>([]);
   const [busy, setBusy] = useState(true);
   const [error, setError] = useState("");
@@ -210,10 +220,21 @@ export function Simulator() {
     finally{importKey.current="";setImportStep(undefined);setStoppingImport(false);setBusy(false)}
   }
 
+  async function syncAfterFailure(reason:unknown){
+    try{
+      const data=await sessions("list");
+      capturing.current=data.some(row=>row.status==="running");
+      setRows(data);
+      setFailures(previous=>[...previous,String(reason)]);
+    }catch(refreshError){
+      setError(String(reason)+" · "+String(refreshError));
+    }
+  }
+
   async function run(action: "start" | "stop" | "list") {
     setBusy(true);
     try {
-      const data=await sessions(action, active?.id, mic, system, live, language, devices.some(([id])=>id===input)?input:"",acoustic,manual,action==="start"&&real?{...plan,model:plan.automatic&&live&&!manual&&!recovery?assistantModel.trim():""}:undefined);
+      const data=await sessions(action, active?.id, mic, system, live&&!recovery, language, devices.some(([id])=>id===input)?input:"",acoustic,manual||recovery,action==="start"&&real?{...plan,model:plan.automatic&&live&&!manual&&!recovery?assistantModel.trim():""}:undefined);
       if(action==="start"&&real)setPlan({agenda:"",glossary:"",cards:[] as ContextCard[],minutes:0,retentionDays:30,automatic:automaticDefault});
       capturing.current=data.some(r=>r.status==="running");
       setRows(data);
@@ -221,7 +242,8 @@ export function Simulator() {
       setTick(0);
       setError("");
     } catch (e) {
-      setError(String(e));
+      if(action==="list")setError(String(e));
+      else await syncAfterFailure(e);
     } finally {
       setBusy(false);
     }
@@ -248,8 +270,8 @@ export function Simulator() {
         .catch(e => {
           if (!canceled) {
             clearInterval(poll);
-            setError(String(e));
-            void sessions("list").then(setRows);
+            canceled=true;
+            void syncAfterFailure(e);
           }
         });
     }, 300);
@@ -274,9 +296,13 @@ export function Simulator() {
         <option value="en">English</option><option value="pt-BR">Português</option>
       </select>
     </header>
+    {invalidZone&&<aside role="alert">
+      <p>{pt?"Fuso salvo inválido. Usando o fuso do sistema.":"Invalid saved time zone. Using system time."} {Intl.DateTimeFormat().resolvedOptions().timeZone}</p>
+      <button onClick={()=>{localStorage.removeItem("zone");setZone("")}}>{pt?"Manter fuso do sistema":"Keep system time zone"}</button>
+    </aside>}
     {recovery&&<aside role="alert">
       <strong>{pt?"Configuração de transcrição inválida":"Invalid transcription settings"}</strong>
-      <pre>{checks?.preferenceError}</pre>
+      <pre>{diagnosticError||checks?.preferenceError}</pre>
       <p>{pt?"Novas gravações ficam sem transcrição automática. A fila e a limpeza por prazo estão suspensas. Escolha outro modelo no diagnóstico ou tente novamente.":"New recordings use manual transcription. The queue and expiry cleanup are paused. Select a model in diagnostics or retry."}</p>
       <p>{Intl.DateTimeFormat().resolvedOptions().timeZone}</p>
       <button onClick={()=>void check().then(()=>processQueue())}>{t.retry}</button>
@@ -366,8 +392,8 @@ export function Simulator() {
       </div>)}
       <div role="timer">{duration(active ? active.duration_ms + tick : 0)}</div>
       {error && <p role="alert">{error}</p>}
-      <button disabled={busy} onClick={() => run(error ? "list" : active ? "stop" : "start")}>
-        {error ? t.retry : real ? active ? (pt?"Parar gravação":"Stop recording") : (pt?"Gravar":"Record") : active ? t.stop : t.start}
+      <button disabled={busy} onClick={() => run(active ? "stop" : error ? "list" : "start")}>
+        {error&&!active ? t.retry : real ? active ? (pt?"Parar gravação":"Stop recording") : (pt?"Gravar":"Record") : active ? t.stop : t.start}
       </button>
     </section>
     {active&&real&&<div key={active.id}>
@@ -438,7 +464,7 @@ export function Simulator() {
       <time>{row.starred && "★ "}{row.title && row.title+" · "}{new Date(row.started_ms).toLocaleString(lang,{timeZone:zone||undefined})}</time>
       <span>{row.status === "interrupted" && !row.duration_ms ? "—" : duration(row.duration_ms)}</span>
       <b>{t[row.status]}</b>
-    </article><Tracks raw={row.transcript} profiles={profiles} refresh={setProfiles} reviewing={review===row.id} row={{...row,transcript:showNames(row.transcript,profiles)}} pt={pt} locked={!!job||review===row.id||!!active} remove={()=>setRows(prev=>prev.filter(r=>r.id!==row.id))} update={patch=>setRows(current=>current.map(item=>item.id===row.id?{...item,...patch}:item))}/></div>)}
+    </article><Tracks drafts={drafts.current} raw={row.transcript} profiles={profiles} refresh={setProfiles} reviewing={review===row.id} row={{...row,transcript:showNames(row.transcript,profiles)}} pt={pt} locked={!!job||review===row.id||!!active} remove={()=>{drafts.current.delete(row.id);setRows(prev=>prev.filter(r=>r.id!==row.id))}} update={patch=>setRows(current=>current.map(item=>item.id===row.id?{...item,...patch}:item))}/></div>)}
   </main>;
 }
 
@@ -448,7 +474,7 @@ function tagList(value:string){
   return Array.from(unique.values());
 }
 
-function Tracks({raw,profiles,refresh,row,pt,update,locked,remove,reviewing}:{raw:string;profiles:Profiles;refresh:(v:Profiles)=>void;reviewing:boolean;locked:boolean;remove:()=>void;row:Session;pt:boolean;update:(patch:Partial<Session>)=>void}) {
+function Tracks({drafts,raw,profiles,refresh,row,pt,update,locked,remove,reviewing}:{drafts:Map<string,Draft>;raw:string;profiles:Profiles;refresh:(v:Profiles)=>void;reviewing:boolean;locked:boolean;remove:()=>void;row:Session;pt:boolean;update:(patch:Partial<Session>)=>void}) {
   const {id}=row;
   const players = useRef<HTMLAudioElement[]>([]);
   const [at,setAt]=useState(0);
@@ -506,7 +532,12 @@ function Tracks({raw,profiles,refresh,row,pt,update,locked,remove,reviewing}:{ra
   const [paths,setPaths]=useState<string[]>([]);
   const [pending,setPending]=useState(false);
   const [message,setMessage]=useState("");
-  const [draft,setDraft]=useState({title:row.title,notes:row.notes,tags:row.tags,starred:row.starred});
+  const [draft,setDraft]=useState<Draft>(()=>drafts.get(row.id)??{title:row.title,notes:row.notes,tags:row.tags,starred:row.starred});
+  const dirty=draft.title!==row.title||draft.notes!==row.notes||draft.tags!==row.tags||draft.starred!==row.starred;
+  useEffect(()=>{
+    if(dirty)drafts.set(row.id,draft);
+    else drafts.delete(row.id);
+  },[dirty,draft,drafts,row.id]);
   useEffect(()=>{void invoke<string[]>("tracks",{id}).then(setPaths).catch(e=>setMessage(String(e)))},[id]);
   const [opened,setOpened]=useState(false);
   const [frames,setFrames]=useState<Frame[]>([]);
@@ -556,6 +587,8 @@ function Tracks({raw,profiles,refresh,row,pt,update,locked,remove,reviewing}:{ra
       else {
         players.current=[];
         setPaths(await invoke<string[]>("tracks",{id}));
+        update({});
+        window.dispatchEvent(new CustomEvent("retention-changed",{detail:{id,deleted:false}}));
       }
       setScope("");
     } catch(e){setMessage(String(e))}
@@ -573,7 +606,8 @@ function Tracks({raw,profiles,refresh,row,pt,update,locked,remove,reviewing}:{ra
       } else {
         const saved={...draft,tags:tagList(draft.tags).join(", ")};
         await invoke("edit",{id,...saved});
-        setDraft(saved);
+        if(drafts.get(id)===draft)drafts.delete(id);
+        setDraft(current=>current===draft?saved:current);
         update(saved);
       }
       setMessage(pt?"Salvo":"Saved");
@@ -581,7 +615,7 @@ function Tracks({raw,profiles,refresh,row,pt,update,locked,remove,reviewing}:{ra
     finally{setPending(false)}
   }
   return <details onToggle={e=>{setOpened(e.currentTarget.open);if(!e.currentTarget.open) pause()}}>
-    <summary>{pt?"Detalhes e anotações":"Details and notes"} · {paths.length} {pt?"trilha(s)":"track(s)"}</summary>
+    <summary>{pt?"Detalhes e anotações":"Details and notes"} · {paths.length} {pt?"trilha(s)":"track(s)"}{dirty&&(pt?" · Alterações não salvas":" · Unsaved changes")}</summary>
     {paths.length>0 && <div className="transport">
       <button type="button" onClick={()=>playing?pause():void play(at)}>
         {playing ? pt?"Pausar":"Pause" : pt?"Ouvir reunião":"Play meeting"}
@@ -633,6 +667,9 @@ function Tracks({raw,profiles,refresh,row,pt,update,locked,remove,reviewing}:{ra
         {!!paths.length&&<option value="audio">{pt?"Todo o áudio":"All audio"}</option>}
         <option value="session">{pt?"Reunião inteira":"Entire meeting"}</option>
       </select>
+      {scope&&<p>{pt?"Os perfis do banco global de vozes serão mantidos.":"Global voice profiles will be kept."} {scope==="session"?
+        (pt?"A reunião, as telas, as notas e o texto serão excluídos.":"The meeting, screens, notes and transcript will be deleted."):
+        (pt?"Telas, notas e transcrição serão mantidas.":"Screens, notes and transcript will be kept.")}</p>}
       {scope&&<button className="danger" disabled={pending||locked} onClick={erase}>{pt?"Confirmar exclusão permanente":"Confirm permanent deletion"}</button>}
     </div>
     {speech.status||<p role="status">{pending?"…":message}</p>}
