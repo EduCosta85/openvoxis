@@ -127,6 +127,26 @@ class DecodeAudio(unittest.TestCase):
             self.assertEqual(len(samples), 16000)
 
 
+    def test_speech_between_silent_samples_uses_remaining_votes(self):
+        import contextlib
+        class Sparse:
+            stem = "mic"
+            def pcm(self): return contextlib.nullcontext(self)
+            def getnchannels(self): return 1
+            def getsampwidth(self): return 2
+            def getframerate(self): return 48000
+            def getnframes(self): return 25 * 30 * 48000
+            def setpos(self, start): self.start = start
+            def readframes(self, size):
+                if self.start == 30 * 48000:
+                    return b"\x00\x10" * size
+                return bytes(2 * size)
+        model = Mock()
+        model.detect_language.return_value = ("en", 0.83, [])
+        with patch("faster_whisper.vad.get_speech_timestamps",return_value=[{}]):
+            self.assertEqual(language_for(model, Sparse(), None), "en")
+        self.assertEqual(model.detect_language.call_count, 1)
+
     def test_unknown_speech_is_distinct_from_an_empty_track(self):
         with tempfile.TemporaryDirectory() as tmp:
             path = Path(tmp) / "system.wav"

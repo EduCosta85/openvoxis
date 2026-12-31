@@ -71,41 +71,55 @@ def language_for(model, path, fixed):
         length = wav.getnframes()
         block = 30 * 48000
         count = min(12, (length + block - 1) // block)
-        for index in range(count):
-            start = max(0, length - block) * index // max(count - 1, 1)
+        attempted = set()
+
+        def read_window(start):
             wav.setpos(start)
             samples = np.frombuffer(wav.readframes(block), dtype="<i2")
             usable = len(samples) // 3 * 3
             if usable < 3:
-                continue
+                return None
             audio = samples[:usable].astype("float32").reshape(-1, 3).mean(axis=1) / 32768
-            if np.max(np.abs(audio)) < 0.003:
-                continue
+            return audio if np.max(np.abs(audio)) >= 0.003 else None
+
+        def vote(start, audio):
+            if start in attempted or len(attempted) >= 12:
+                return
+            attempted.add(start)
             language, confidence, _ = model.detect_language(audio=audio)
             if confidence >= 0.5:
                 scores[language] += confidence
+
+        for index in range(count):
+            start = max(0, length - block) * index // max(count - 1, 1)
+            audio = read_window(start)
+            if audio is not None:
+                vote(start, audio)
         if scores:
             return scores.most_common(1)[0][0]
-        # Sparse language sampling can miss speech between windows. Never publish
-        # a partial replacement when speech exists but its language is unknown.
+
+        # Reuse any unspent votes when sparse speech fell between sample windows.
         from faster_whisper.vad import get_speech_timestamps
-        wav.rewind()
-        while raw := wav.readframes(block):
-            samples = np.frombuffer(raw, dtype="<i2")
-            usable = len(samples) // 3 * 3
-            if usable < 3:
-                break
-            audio = samples[:usable].astype("float32").reshape(-1, 3).mean(axis=1) / 32768
-            if np.max(np.abs(audio)) >= 0.003 and get_speech_timestamps(audio):
-                raise ValueError(f"Uncertain language on {path.stem}. Choose a fixed language and retry.")
+        speech = False
+        for start in range(0, length, block):
+            audio = read_window(start)
+            if audio is not None and get_speech_timestamps(audio):
+                speech = True
+                vote(start, audio)
+                if len(attempted) >= 12:
+                    break
+        if scores:
+            return scores.most_common(1)[0][0]
+        if speech:
+            raise ValueError(f"Uncertain language on {path.stem}. Choose a fixed language and retry.")
         return None
 
 
 if "unique_turns" not in globals():
     if __package__:
-        from .echo import unique_turns
+        from .echo import unique_turns, split_pauses
     else:
-        from echo import unique_turns
+        from echo import unique_turns, split_pauses
 
 
 def merge(turns):
@@ -202,7 +216,7 @@ def decode_parts(model, path, language, voices, bounded):
             no_speech_threshold=int(os.getenv("OPENVOXIS_NO_SPEECH", "60")) / 100,
             condition_on_previous_text=os.getenv("OPENVOXIS_PREVIOUS_TEXT") == "1")
         last = -1
-        for segment in segments:
+        for segment in split_pauses(segments, int(os.getenv("OPENVOXIS_SILENCE", "2000"))):
             end = offset + getattr(segment, "end", 0)
             if int(end) > last:
                 progress("voices" if voices else "decode", path.stem, end,

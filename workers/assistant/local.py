@@ -48,12 +48,22 @@ def run(model, prompt, port=None, base=""):
 
 def explicit_kind(quote):
     speech = re.sub(r"^(?:\[\d+:\d+\]\s*)?[^:\n]{1,64}:\s+", "", quote).strip().casefold()
+    speech = re.sub(r"^(?:então|portanto|so|therefore),?\s+", "", speech)
     if speech.endswith("?"):
         return "question"
     if re.search(r"\b(if|unless|maybe|perhaps|se|caso|talvez|desde que)\b", speech):
         return "topic"
     if re.search(r"\b(?:might|possibly|could|but|mas|depending on|dependendo|quem sabe|a menos que|poderia)\b", speech):
         return "topic"
+    if re.match(r"(?:that means|this means|isso significa que|isto quer dizer que)\s+\w", speech):
+        return "clarification"
+    if re.match(r"(?:(?:a |nossa )(?:escolha|decisão|opção) final (?:foi|é)|"
+                r"(?:our|the) final (?:choice|decision) (?:is|was)|we (?:chose|selected|picked))\s+\w", speech):
+        if not re.search(r"\b(?:up|apart|not|nothing|no|não|nenhum|nenhuma|nada|ainda)\b", speech):
+            return "decision"
+    if re.match(r"eu (?:envio|mando|preparo|atualizo|entrego|reviso|confirmo|aviso|agendo|compartilho|verifico)\s+\w", speech):
+        if re.search(r"\b(?:amanhã|hoje|até|depois|antes|mais tarde|na próxima|no próximo)\b", speech):
+            return "task"
     if re.match(r"(?:(?:just )?to clarify|for clarity|(?:só )?para esclarecer|esclarecendo|"
                 r"ou seja|in other words)[,:]?\s+\w", speech):
         return "clarification"
@@ -75,7 +85,7 @@ def explicit_kind(quote):
         return "task"
     if re.match(r"(?:we (?:have )?(?:decided|agreed) to|(?:nós )?decidimos|ficou decidido que)\s+\w", speech):
         return "decision"
-    if re.match(r"(?:(?:i will|i['’]ll) (?:send|share|prepare|update|review|check|write|create|schedule|test)|(?:eu )?vou (?:enviar|compartilhar|preparar|atualizar|revisar|verificar|escrever|criar|agendar|testar))\b", speech):
+    if re.match(r"(?:(?:i will|i['’]ll) (?:send|share|prepare|update|review|check|write|create|schedule|test)|(?:eu )?vou (?:enviar|compartilhar|preparar|atualizar|revisar|verificar|escrever|criar|agendar|testar|confirmar|avisar|entregar|mandar))\b", speech):
         return "task"
     return "topic"
 
@@ -151,12 +161,24 @@ def verified(items, transcript):
         line = matches[0]
         evidence = [(sentence, cited_text) for sentence, cited_text in sentences_in_turn(line)
                     if quote in sentence or quote == cited_text or cited_text in quote]
+        if len(evidence) > 1:
+            # A whole-turn quote cannot give a single event ownership of every
+            # sentence. Keep only an unambiguous match and let the literal pass
+            # collect the remaining independent events.
+            evidence = [(sentence, citation) for sentence, citation in evidence
+                        if sentence == text or explicit_kind(sentence) == kind]
+            if len(evidence) != 1:
+                continue
+            text, quote = evidence[0]
         if len(matches) == 1 and len(evidence) == 1:
             sentence, cited_text = evidence[0]
             literal = explicit_kind(sentence)
             if literal != "question" and declined_or_tentative(sentence):
-                if kind != "clarification" or re.match(r"(?:talvez|maybe)\b", sentence, re.I):
-                    continue
+                continue
+            if re.fullmatch(r"(?:(?:many )?thanks|thank you|(?:muito )?obrigad[oa])"
+                            r"(?: (?:everyone|all|for your time|for joining|a todos|pelo tempo|pela presença))?[.!]?",
+                            sentence, re.I):
+                continue
             if literal != "topic" or stated_topic(sentence):
                 kind, quote, text = literal, cited_text, sentence
         elif kind == "topic":

@@ -60,3 +60,26 @@ A primeira execução de [functional-audit.json](../tests/fixtures/functional-au
 ## Critérios para sair da prévia
 
 Repetir as verificações manuais de [cobertura](coverage.md) com consentimento. Priorizar uma apresentação remota do Teams, transições de dispositivos físicos, gravação e GPU em Windows, arquivos legados representativos e reuniões espontâneas rotuladas. Distribuição assinada depende de credenciais dos responsáveis pela publicação.
+
+## Reavaliação com pausas, migração e compartilhamento
+
+### Sugestões e horários
+
+Na primeira execução de [follow-up.json](../tests/fixtures/follow-up.json), dez reuniões sintéticas em inglês e português produziram 31 sugestões, com 27 acertos entre 33 eventos. A precisão foi 87,1% e a cobertura foi 81,8%. Algumas citações abrangiam duas frases e ocultavam o evento da primeira. O processador agora separa evidências por frase quando há mais de uma correspondência e recupera afirmações explícitas.
+
+Após os ajustes, os cinco conjuntos de regressão somaram 113 acertos em 113 eventos, sem resultados extras na revisão combinada. Os exemplos participaram do desenvolvimento. A precisão em conversas espontâneas permanece em aberto.
+
+O [teste de áudio](../tests/audio_events.py) gera duas gravações temporárias com vozes do macOS. Compara a avaliação do texto de referência com a avaliação da transcrição real, com tolerância de seis segundos. As dez sugestões apareciam inicialmente, mas só seis estavam dentro da tolerância. A separação por pausas nos horários das palavras recuperou as dez. Alinhamentos incompletos preservam o texto original. Em um teste separado de 22 minutos e meio, quatro falas entre janelas silenciosas foram recuperadas com idioma automático. A votação continua limitada a doze chamadas de detecção por trilha.
+
+Para reproduzir no Mac, instale as dependências CPU, FFmpeg, as vozes Luciana e Samantha, um modelo multilíngue local e o modelo indicado no Ollama local. Execute na raiz, substituindo o caminho do Whisper.
+
+```sh
+python tests/audio_events.py --whisper /caminho/whisper-base --model qwen2.5:0.5b
+python -m workers.assistant.benchmark tests/fixtures/follow-up.json --model qwen2.5:0.5b --by-kind
+```
+
+### Importação e capturas
+
+O teste `cargo test -p openvoxis --locked legacy_dual_track_archive_round_trip -- --ignored` usa FFmpeg com AAC para criar duas trilhas e importa notas, tags, data, favorito, transcrição, prazo e uma descrição de figura. Depois da exclusão das cópias, verifica os originais byte a byte. O teste de caminhos usa uma imagem PNG sintética. A leitura aceita separadores do Windows e do macOS e só procura imagens na pasta da reunião. Na ausência de um horário de tela válido, a figura usa o horário do próprio evento.
+
+Quando a opção de capturar somente durante o compartilhamento está ativa, o aplicativo confere o sinal antes e depois da leitura da janela. Descarta a imagem temporária se o sinal mudar. O teste [share-region.m](../tests/share-region.m) usa uma árvore sintética de acessibilidade e cobre títulos ambíguos, rótulos em dois idiomas e coordenadas negativas. O teste [share-region.ps1](../tests/share-region.ps1) exercita o caminho de seleção do Windows. Uma reunião real ainda é necessária para verificar como a versão instalada do Teams expõe esses sinais.

@@ -1,0 +1,225 @@
+[
+  {
+    "language": "Portuguese",
+    "transcript": "[00:00] Ana: O tema de hoje é o custo do transporte.\n[00:14] Jo: Decidimos manter o ônibus das sete.\n[00:28] Ana: Vou confirmar os horários com a escola.\n[00:42] Jo: Quem vai conversar com as famílias?",
+    "labels": [
+      {
+        "kind": "topic",
+        "text": "O tema de hoje é o custo do transporte.",
+        "at": 0
+      },
+      {
+        "kind": "decision",
+        "text": "Decidimos manter o ônibus das sete.",
+        "at": 14
+      },
+      {
+        "kind": "task",
+        "text": "Vou confirmar os horários com a escola.",
+        "at": 28
+      },
+      {
+        "kind": "question",
+        "text": "Quem vai conversar com as famílias?",
+        "at": 42
+      }
+    ]
+  },
+  {
+    "language": "English",
+    "transcript": "[00:00] Ana: Does the supplier need a deposit?\n[00:14] Jo: To clarify, the invoice includes shipping.\n[00:28] Ana: We agreed to split the payment.\n[00:42] Jo: I'll send the invoice on Friday.",
+    "labels": [
+      {
+        "kind": "question",
+        "text": "Does the supplier need a deposit?",
+        "at": 0
+      },
+      {
+        "kind": "clarification",
+        "text": "To clarify, the invoice includes shipping.",
+        "at": 14
+      },
+      {
+        "kind": "decision",
+        "text": "We agreed to split the payment.",
+        "at": 28
+      },
+      {
+        "kind": "task",
+        "text": "I'll send the invoice on Friday.",
+        "at": 42
+      }
+    ]
+  },
+  {
+    "language": "Portuguese",
+    "transcript": "[00:00] Ana: Estamos discutindo o cadastro dos visitantes. Como fica a portaria à noite?\n[00:14] Jo: Ficou decidido que a entrada lateral fecha às vinte horas.\n[00:28] Ana: Ou seja, depois disso só a porta principal fica aberta.",
+    "labels": [
+      {
+        "kind": "topic",
+        "text": "Estamos discutindo o cadastro dos visitantes.",
+        "at": 0
+      },
+      {
+        "kind": "question",
+        "text": "Como fica a portaria à noite?",
+        "at": 0
+      },
+      {
+        "kind": "decision",
+        "text": "Ficou decidido que a entrada lateral fecha às vinte horas.",
+        "at": 14
+      },
+      {
+        "kind": "clarification",
+        "text": "Ou seja, depois disso só a porta principal fica aberta.",
+        "at": 28
+      }
+    ]
+  },
+  {
+    "language": "English",
+    "transcript": "[00:00] Ana: We are discussing the studio move.\n[00:14] Jo: In other words, we need to move the microphones too.\n[00:28] Ana: Which room has the sound panels?\n[00:42] Jo: I will check the floor plan.",
+    "labels": [
+      {
+        "kind": "topic",
+        "text": "We are discussing the studio move.",
+        "at": 0
+      },
+      {
+        "kind": "clarification",
+        "text": "In other words, we need to move the microphones too.",
+        "at": 14
+      },
+      {
+        "kind": "question",
+        "text": "Which room has the sound panels?",
+        "at": 28
+      },
+      {
+        "kind": "task",
+        "text": "I will check the floor plan.",
+        "at": 42
+      }
+    ]
+  },
+  {
+    "language": "Portuguese",
+    "transcript": "[00:00] Ana: O assunto de hoje é a qualidade das fotografias.\n[00:14] Jo: Para esclarecer, só as miniaturas estão borradas.\n[00:28] Ana: A escolha final foi o formato quadrado.\n[00:42] Jo: Eu preparo o novo lote até segunda.",
+    "labels": [
+      {
+        "kind": "topic",
+        "text": "O assunto de hoje é a qualidade das fotografias.",
+        "at": 0
+      },
+      {
+        "kind": "clarification",
+        "text": "Para esclarecer, só as miniaturas estão borradas.",
+        "at": 14
+      },
+      {
+        "kind": "decision",
+        "text": "A escolha final foi o formato quadrado.",
+        "at": 28
+      },
+      {
+        "kind": "task",
+        "text": "Eu preparo o novo lote até segunda.",
+        "at": 42
+      }
+    ]
+  },
+  {
+    "language": "English",
+    "transcript": "[00:00] Ana: Our main topic is the cafeteria menu. How many lunches do we serve?\n[00:14] Jo: We picked the vegetarian option.\n[00:28] Ana: I can take care of the order.",
+    "labels": [
+      {
+        "kind": "topic",
+        "text": "Our main topic is the cafeteria menu.",
+        "at": 0
+      },
+      {
+        "kind": "question",
+        "text": "How many lunches do we serve?",
+        "at": 0
+      },
+      {
+        "kind": "decision",
+        "text": "We picked the vegetarian option.",
+        "at": 14
+      },
+      {
+        "kind": "task",
+        "text": "I can take care of the order.",
+        "at": 28
+      }
+    ]
+  },
+  {
+    "language": "Portuguese",
+    "transcript": "[00:00] Ana: Quando os exames ficam prontos?\n[00:14] Jo: Isso significa que o resultado sai na terça.\n[00:28] Ana: Eu aviso a recepção amanhã cedo.\n[00:42] Jo: Então ficou acertado que voltamos na quarta.",
+    "labels": [
+      {
+        "kind": "question",
+        "text": "Quando os exames ficam prontos?",
+        "at": 0
+      },
+      {
+        "kind": "clarification",
+        "text": "Isso significa que o resultado sai na terça.",
+        "at": 14
+      },
+      {
+        "kind": "task",
+        "text": "Eu aviso a recepção amanhã cedo.",
+        "at": 28
+      },
+      {
+        "kind": "decision",
+        "text": "Então ficou acertado que voltamos na quarta.",
+        "at": 42
+      }
+    ]
+  },
+  {
+    "language": "English",
+    "transcript": "[00:00] Ana: The delivery is delayed.\n[00:14] Jo: We settled on a replacement van.\n[00:28] Ana: For clarity, the van is a rental.\n[00:42] Jo: I will update the route. Can we leave at dawn?",
+    "labels": [
+      {
+        "kind": "topic",
+        "text": "The delivery is delayed.",
+        "at": 0
+      },
+      {
+        "kind": "decision",
+        "text": "We settled on a replacement van.",
+        "at": 14
+      },
+      {
+        "kind": "clarification",
+        "text": "For clarity, the van is a rental.",
+        "at": 28
+      },
+      {
+        "kind": "task",
+        "text": "I will update the route.",
+        "at": 42
+      },
+      {
+        "kind": "question",
+        "text": "Can we leave at dawn?",
+        "at": 42
+      }
+    ]
+  },
+  {
+    "language": "Portuguese",
+    "transcript": "[00:00] Ana: Muito obrigado a todos.\n[00:14] Jo: Talvez eu possa participar se der tempo.",
+    "labels": []
+  },
+  {
+    "language": "English",
+    "transcript": "[00:00] Ana: Thank you for your time.\n[00:14] Jo: We never agreed to add a second shift.",
+    "labels": []
+  }
+]

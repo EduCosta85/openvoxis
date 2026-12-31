@@ -574,16 +574,19 @@ fn date_formats_use_user_zone() {
 }
 
 fn legacy_image(folder: &Path, dest: &Path, relative: &str) -> Option<PathBuf> {
-    let mut parts = Path::new(relative).components().rev();
-    let std::path::Component::Normal(name) = parts.next()? else {
+    // Archives may move between platforms. Never open the recorded absolute path.
+    let normalized = relative.replace('\\', "/");
+    if normalized.split('/').any(|part| part == "..") {
         return None;
-    };
-    if let Some(parent) = parts.next() {
-        if !matches!(parent,std::path::Component::Normal(c) if Some(c)==folder.file_name())
-            || parts.next().is_some()
-        {
-            return None;
-        }
+    }
+    let (parent, name) = normalized.rsplit_once('/').unwrap_or(("", &normalized));
+    if normalized.contains('/')
+        && (parent.is_empty() || parent.rsplit('/').next() != folder.file_name()?.to_str())
+    {
+        return None;
+    }
+    if name.contains(':') || name.is_empty() || Path::new(name).file_name()?.to_str()? != name {
+        return None;
     }
     let input = folder.join(name);
     if folder.is_symlink()
@@ -661,8 +664,13 @@ fn legacy_screens(source: &Path, dest: &Path) -> Result<Option<String>, String> 
         let Some(kind) = event["type"].as_str() else {
             continue;
         };
-        let key = if kind == "figure" { "screen_at" } else { "at" };
-        let Some(at) = event[key].as_f64().filter(|t| *t >= 0. && *t < 1e9) else {
+        let time = |key: &str| event[key].as_f64().filter(|t| *t >= 0. && *t < 1e9);
+        let at = if kind == "figure" {
+            time("screen_at").or_else(|| time("at"))
+        } else {
+            time("at")
+        };
+        let Some(at) = at else {
             continue;
         };
         let mut image = None;
@@ -675,7 +683,10 @@ fn legacy_screens(source: &Path, dest: &Path) -> Result<Option<String>, String> 
             }
             "share_start" => event["who"].as_str().unwrap_or(""),
             "share_end" => "",
-            "figure" => event["description"].as_str().unwrap_or(""),
+            "figure" => match event["description"].as_str() {
+                Some(description) if !description.trim().is_empty() => description,
+                _ => continue,
+            },
             _ => continue,
         };
         frames.push(serde_json::json!({"at":at,"type":kind,"text":text,"path":image}));
@@ -753,4 +764,138 @@ fn import_uses_explicit_keep_before_old_flags_and_protects_unknown_values() {
     ] {
         assert_eq!(review_preference(&value), want);
     }
+}
+
+#[test]
+fn migrated_screen_paths_are_portable_and_descriptions_survive_without_images() {
+    let root = std::env::temp_dir().join(Uuid::new_v4().to_string());
+    let folder = root.join("demo_screen");
+    let dest = root.join("out");
+    fs::create_dir_all(&folder).unwrap();
+    fs::create_dir(&dest).unwrap();
+    let mut image = Vec::new();
+    {
+        let encoder = png::Encoder::new(&mut image, 1, 1);
+        let mut writer = encoder.write_header().unwrap();
+        writer.write_image_data(&[0]).unwrap();
+    }
+    fs::write(folder.join("slide.png"), &image).unwrap();
+    for path in [
+        "../demo_screen/slide.png",
+        "other/slide.png",
+        "/slide.png",
+        "C:slide.png",
+    ] {
+        assert!(legacy_image(&folder, &dest, path).is_none());
+    }
+    let log = root.join("demo_screen.jsonl");
+    fs::write(
+        &log,
+        r#"{"type":"figure","at":7,"description":"Fallback"}
+{"type":"figure","screen_at":-1,"at":5,"description":"Recovered"}
+{"type":"figure","at":9,"description":" "}
+{"type":"screen","at":2,"text":"Intro","image":"C:\\archive\\demo_screen\\slide.png"}
+{"type":"screen","at":3,"text":"Next","image":"demo_screen\\slide.png"}
+{"type":"screen","at":4,"text":"OCR only","image":"missing.png"}"#,
+    )
+    .unwrap();
+    let raw = legacy_screens(&root.join("demo_transcript.json"), &dest)
+        .unwrap()
+        .unwrap();
+    let events: Vec<Value> = serde_json::from_str(&raw).unwrap();
+    assert_eq!(events.len(), 5);
+    for event in &events[..2] {
+        let output = Path::new(event["path"].as_str().unwrap());
+        assert_eq!(output.parent(), Some(dest.as_path()));
+        assert_eq!(fs::read(output).unwrap(), image);
+    }
+    assert!(events[2]["path"].is_null());
+    assert_eq!(events[2]["text"], "OCR only");
+    assert_eq!(events[3]["at"], 5.0);
+    assert_eq!(events[4]["at"], 7.0);
+    fs::remove_dir_all(root).unwrap();
+}
+
+#[test]
+#[ignore = "requires FFmpeg with AAC encoder"]
+fn legacy_dual_track_archive_round_trip() {
+    let root = std::env::temp_dir().join(Uuid::new_v4().to_string());
+    let source = root.join("original");
+    let dest = root.join("copy");
+    fs::create_dir_all(&source).unwrap();
+    fs::create_dir(&dest).unwrap();
+    let fixture = root.join("tone.wav");
+    let spec = hound::WavSpec {
+        channels: 1,
+        sample_rate: 48000,
+        bits_per_sample: 16,
+        sample_format: hound::SampleFormat::Int,
+    };
+    let mut writer = hound::WavWriter::create(&fixture, spec).unwrap();
+    for n in 0..96000 {
+        writer
+            .write_sample((8000.0 * (n as f32 * 0.06).sin()) as i16)
+            .unwrap();
+    }
+    writer.finalize().unwrap();
+    let job = jobs::Job::register(None).unwrap();
+    let aac = source.join("call_mic.m4a");
+    convert(&fixture, &aac, &job).unwrap();
+    fs::copy(&aac, source.join("call_system.m4a")).unwrap();
+    let input = source.join("call_transcript.json");
+    fs::write(
+        &input,
+        r#"[{"speaker":"Lúcia","start_secs":0.2,"text":"Olá"}]"#,
+    )
+    .unwrap();
+    fs::write(
+        source.join("call_notes.json"),
+        r#"[{"time_secs":1.3,"text":"**Teste**"}]"#,
+    )
+    .unwrap();
+    fs::write(source.join("call_meta.json"),r#"{"started_at":1700000000,"title":"Projeto","media_keep":{"days":47},"starred":true,"tags":["QA","Notas"]}"#).unwrap();
+    fs::write(
+        source.join("call_screen.jsonl"),
+        "bad\n{\"type\":\"figure\",\"at\":1.0,\"description\":\"Slide\"}",
+    )
+    .unwrap();
+    let originals: Vec<_> = fs::read_dir(&source)
+        .unwrap()
+        .map(|entry| {
+            let path = entry.unwrap().path();
+            let bytes = fs::read(&path).unwrap();
+            (path, bytes)
+        })
+        .collect();
+    let (row, keep) = prepare(&input, &dest, "session".into(), "UTC", true, &job).unwrap();
+    let screens = legacy_screens(&input, &dest).unwrap();
+    let mut db = Store::open(Path::new(":memory:")).unwrap();
+    db.import_media(&row, screens.as_deref(), imported_tracks(&dest), keep)
+        .unwrap();
+    let saved = db.list(0).unwrap().remove(0);
+    assert_eq!(saved.started_ms, 1700000000000);
+    assert!((1900..2200).contains(&saved.duration_ms));
+    assert_eq!(saved.notes, "[00:01] **Teste**");
+    assert_eq!(saved.transcript, "[00:00] Lúcia: Olá");
+    assert!(saved.starred);
+    assert_eq!(saved.tags, "QA, Notas");
+    assert_eq!(db.get("session", "expected_tracks").unwrap(), "both");
+    assert_eq!(db.get("session", "retention_days").unwrap(), "47");
+    assert!(db.get("session", "screens").unwrap().contains("Slide"));
+    assert!(!db.eligible("session").unwrap());
+    assert!(db.queue_state().unwrap().is_empty());
+    for name in ["mic.wav", "system.wav"] {
+        assert_eq!(
+            hound::WavReader::open(dest.join(name))
+                .unwrap()
+                .spec()
+                .sample_rate,
+            48000
+        );
+    }
+    remove_tracks(&dest, "audio").unwrap();
+    for (path, bytes) in originals {
+        assert_eq!(fs::read(path).unwrap(), bytes);
+    }
+    fs::remove_dir_all(root).unwrap();
 }

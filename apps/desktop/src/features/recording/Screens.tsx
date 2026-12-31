@@ -80,7 +80,7 @@ export function Screens({id,at,pt,jump,live,onFrames}:{onFrames?:(frames:Frame[]
          if(stopped)return;
          previous=who;setPresenter(who);
        }
-       const expected=(!teamsOnly||who)?await invoke<string|null>("add_screen",{id,at:Math.floor(time.current),target:selected,capture:false,similar,heic,margins,sharedRegion:region?signal:null}):null;
+       const expected=(!teamsOnly||who)?await invoke<string|null>("add_screen",{id,at:Math.floor(time.current),target:selected,capture:false,similar,heic,margins,sharedRegion:region?signal:null,sharedPresenter:teamsOnly&&!region?who:null}):null;
        if(stopped)return;
        const frames=await refresh();
        if(!stopped&&!autoFailed&&autoVision&&vision.trim()&&expected&&!describing.current&&figureCandidate(frames.find(f=>f.path===expected))){

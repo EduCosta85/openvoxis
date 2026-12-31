@@ -39,6 +39,11 @@ jobs:
       - if: runner.os == 'Windows'
         shell: powershell
         run: ./tests/share-region.ps1
+      - if: runner.os == 'macOS'
+        name: Check presenter and shared-area selection without a meeting
+        run: |
+          clang -fobjc-arc -framework Foundation -framework ApplicationServices -framework ScreenCaptureKit tests/share-region.m -o "$RUNNER_TEMP/share-region"
+          "$RUNNER_TEMP/share-region"
       - run: pnpm build
       - run: pnpm test:desktop
       - run: cargo test --workspace --locked

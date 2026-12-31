@@ -132,3 +132,30 @@ class Transcription(unittest.TestCase):
                 follow(model, [mic], "en", done)
             self.assertEqual(read, [("mic",0),("mic",0),("system",0)])
             self.assertEqual(model.transcribe.call_count,2)
+
+class WordTiming(unittest.TestCase):
+    def test_long_pause_inside_a_decoder_segment_keeps_original_clock(self):
+        from workers.transcription.echo import split_pauses
+        from unittest.mock import patch
+        words = [SimpleNamespace(start=0.2, end=1, word=" First."),
+                 SimpleNamespace(start=14, end=15, word=" Next"),
+                 SimpleNamespace(start=15.1, end=16, word=" item!")]
+        segment = SimpleNamespace(start=0.2, end=16, text=" First. Next item!", words=words)
+        self.assertEqual(list(split_pauses([segment], 14000)), [segment])
+        parts = list(split_pauses([segment], 2000))
+        self.assertEqual([(p.start,p.end,p.text) for p in parts],[(0.2,1,"First."),(14,16,"Next item!")])
+        from workers.transcription.transcribe import decode_parts
+        model = Mock()
+        model.transcribe.return_value = ([segment], None)
+        with patch("workers.transcription.transcribe.audio_parts", return_value=[(None,300,400)]):
+            timed=list(decode_parts(model,Path("mic.wav"),"en",None,True))
+        self.assertEqual([p.start for p in timed],[300.2,314])
+
+    def test_partial_or_invalid_alignment_cannot_drop_spoken_words(self):
+        from workers.transcription.echo import split_pauses
+        words = [SimpleNamespace(start=0,end=1,word="A"),SimpleNamespace(start=12,end=13,word=" C")]
+        original = SimpleNamespace(start=0,end=13,text="A B C",words=words)
+        self.assertEqual(list(split_pauses([original],2000)),[original])
+        words[1].word=" B C"
+        words[1].end=None
+        self.assertEqual(list(split_pauses([original],2000)),[original])

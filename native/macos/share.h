@@ -6,19 +6,14 @@ static id ov_attribute(AXUIElementRef node, CFStringRef attr) {
     return CFBridgingRelease(value);
 }
 
-// Only inspect the selected Teams window. Ambiguous titles never authorize capture.
-static char *ov_share(SCWindow *window, BOOL region) {
-    NSString *bundle = window.owningApplication.bundleIdentifier.lowercaseString;
-    if (!AXIsProcessTrusted() || !([bundle isEqual:@"com.microsoft.teams2"] ||
-        [bundle isEqual:@"com.microsoft.teams"])) return NULL;
-    AXUIElementRef application = AXUIElementCreateApplication(window.owningApplication.processID);
-    AXUIElementSetMessagingTimeout(application, 0.25);
-    NSArray *windows = ov_attribute(application,kAXWindowsAttribute);
-    CFRelease(application);
+// The reader is injected so the same selection logic runs against synthetic AX trees.
+static char *ov_share_signal(NSArray *windows, NSString *title, CGRect frame, BOOL region,
+                             id (*attributeFor)(AXUIElementRef, CFStringRef)) {
+    if (!title.length) return NULL;
     id selected = nil;
     for (id candidate in windows) {
         AXUIElementRef node = (__bridge AXUIElementRef)candidate;
-        if ([ov_attribute(node,kAXTitleAttribute) isEqual:window.title]) {
+        if ([attributeFor(node,kAXTitleAttribute) isEqual:title]) {
             if (selected) return NULL;
             selected = candidate;
         }
@@ -27,14 +22,14 @@ static char *ov_share(SCWindow *window, BOOL region) {
     NSMutableArray *queue = [NSMutableArray arrayWithObject:selected];
     NSTimeInterval deadline = NSProcessInfo.processInfo.systemUptime + 3.0;
     NSArray *match = nil;
-    NSMutableSet *seen = [NSMutableSet set];
+    id matchedNode = nil;
     for (NSUInteger i=0; i<queue.count; ++i) {
         if (i>=1500) return strdup("");
         if (NSProcessInfo.processInfo.systemUptime > deadline) return strdup("");
         AXUIElementRef node = (__bridge AXUIElementRef)queue[i];
-        NSString *role = ov_attribute(node,kAXRoleAttribute);
+        NSString *role = attributeFor(node,kAXRoleAttribute);
         for (NSString *attribute in @[@"AXTitle",@"AXDescription"]) {
-            NSString *label = ov_attribute(node,(__bridge CFStringRef)attribute);
+            NSString *label = attributeFor(node,(__bridge CFStringRef)attribute);
             if (![label isKindOfClass:NSString.class]) continue;
             label = [label stringByTrimmingCharactersInSet:NSCharacterSet.whitespaceAndNewlineCharacterSet];
             if (!region && [role isEqual:@"AXButton"] && ([label isEqual:@"Stop sharing"] ||
@@ -44,12 +39,14 @@ static char *ov_share(SCWindow *window, BOOL region) {
                     ([role isEqual:@"AXGroup"] || [role isEqual:@"AXImage"] || [role isEqual:@"AXWebArea"])) {
                     NSString *speaker = [label substringFromIndex:prefix.length];
                     if (!region) return strdup(speaker.UTF8String);
-                    if ([seen containsObject:queue[i]]) continue;
-                    if (match) return strdup("");
-                    [seen addObject:queue[i]];
-                    id pos = ov_attribute(node,kAXPositionAttribute);
-                    id size = ov_attribute(node,kAXSizeAttribute);
-                    CGRect box = CGRectZero, frame = window.frame;
+                    if (match) {
+                        if (matchedNode == queue[i] && [match[0] isEqual:speaker]) continue;
+                        return strdup("");
+                    }
+                    matchedNode = queue[i];
+                    id pos = attributeFor(node,kAXPositionAttribute);
+                    id size = attributeFor(node,kAXSizeAttribute);
+                    CGRect box = CGRectZero;
                     if (!pos || !size || CFGetTypeID((__bridge CFTypeRef)pos)!=AXValueGetTypeID() ||
                         CFGetTypeID((__bridge CFTypeRef)size)!=AXValueGetTypeID() ||
                         !AXValueGetValue((__bridge AXValueRef)pos,kAXValueCGPointType,&box.origin) ||
@@ -60,7 +57,7 @@ static char *ov_share(SCWindow *window, BOOL region) {
                 }
             }
         }
-        NSArray *children = ov_attribute(node,kAXChildrenAttribute);
+        NSArray *children = attributeFor(node,kAXChildrenAttribute);
         if ([children isKindOfClass:NSArray.class]) {
             if (region && queue.count+children.count>1500) return strdup("");
             if (queue.count<1500) [queue addObjectsFromArray:children];
@@ -71,4 +68,16 @@ static char *ov_share(SCWindow *window, BOOL region) {
         if (json) return strdup([[[NSString alloc] initWithData:json encoding:NSUTF8StringEncoding] UTF8String]);
     }
     return strdup("");
+}
+
+// Only inspect the selected Teams window. Ambiguous titles never authorize capture.
+static char *ov_share(SCWindow *window, BOOL region) {
+    NSString *bundle = window.owningApplication.bundleIdentifier.lowercaseString;
+    if (!AXIsProcessTrusted() || !([bundle isEqual:@"com.microsoft.teams2"] ||
+        [bundle isEqual:@"com.microsoft.teams"])) return NULL;
+    AXUIElementRef application = AXUIElementCreateApplication(window.owningApplication.processID);
+    AXUIElementSetMessagingTimeout(application, 0.25);
+    NSArray *windows = ov_attribute(application,kAXWindowsAttribute);
+    CFRelease(application);
+    return ov_share_signal(windows, window.title, window.frame, region, ov_attribute);
 }

@@ -168,3 +168,41 @@ class BilingualTurns(unittest.TestCase):
         item=dict(kind="task",owner="Kim",text="Prepare report",quote="I will prepare the report.")
         transcript="[00:02] Jo: Kim is absent. I will prepare the report."
         self.assertEqual(list(verified([item],transcript))[0]["owner"],"")
+
+    def test_distinguish_decisions_from_negations_and_recurring_work(self):
+        for sentence, kind in [
+            ("Our final choice was the early train.", "decision"),
+            ("We selected the blue prototype.", "decision"),
+            ("A decisão final foi cancelar a visita.", "decision"),
+            ("Isso significa que teremos mais tempo.", "clarification"),
+            ("Eu entrego a planilha amanhã.", "task"),
+            ("Eu entrego a planilha todo mês.", "topic"),
+            ("We picked up the parcel.", "topic"),
+            ("We picked nothing.", "topic"),
+            ("Eu envio a lista hoje se houver tempo.", "topic"),
+        ]:
+            self.assertEqual(explicit_kind(sentence), kind, sentence)
+
+    def test_social_expressions_and_non_agreements_are_not_events(self):
+        from workers.assistant.local import verified
+        for text in ("Muito obrigada pela presença.", "Thank you for joining.",
+                     "We never agreed to cover the expense."):
+            prediction = dict(kind="clarification", quote=text, text=text)
+            self.assertEqual(list(verified([prediction], "[00:00] Chris: "+text)), [])
+
+    def test_whole_turn_quote_does_not_swallow_neighboring_events(self):
+        for first, expected in [("I will update our plan.", "task"), ("Our topic is travel.", "topic")]:
+            for prefix in ("", "Jo: "):
+                turn = first+" Who can attend?"
+                data = dict(model="fixture", language="English", transcript="[00:09] Jo: "+turn)
+                prediction = dict(kind="question",quote=prefix+turn,text="Who can attend?")
+                result = respond(data, lambda *_: dict(items=[prediction]))
+                self.assertCountEqual([(item["kind"],item["quote"]) for item in result["items"]],
+                                      [(expected,first),("question","Who can attend?")])
+
+    def test_ambiguous_full_turn_recovers_each_question_once(self):
+        turn = "What is the plan? When do we meet?"
+        data = dict(model="fixture", language="English", transcript="[00:09] Jo: "+turn)
+        prediction = dict(kind="question",quote=turn,text="Plan?")
+        result = respond(data, lambda *_: dict(items=[prediction]))
+        self.assertCountEqual([item["quote"] for item in result["items"]],["What is the plan?","When do we meet?"])

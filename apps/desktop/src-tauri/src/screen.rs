@@ -43,6 +43,54 @@ fn read(_: &Path) -> Result<String, String> {
     Err("OCR unavailable".into())
 }
 
+fn capture_if_current(
+    expected: Option<&str>,
+    mut probe: impl FnMut() -> Result<String, String>,
+    capture: impl FnOnce() -> Result<(), String>,
+) -> Result<bool, String> {
+    let Some(expected) = expected else {
+        capture()?;
+        return Ok(true);
+    };
+    if expected.trim().is_empty() || probe()? != expected {
+        return Ok(false);
+    }
+    capture()?;
+    Ok(probe()? == expected)
+}
+
+#[test]
+fn sharing_is_revalidated_before_and_after_capture() {
+    for (before, after, called, keep) in [
+        ("", "", false, false),
+        ("Sam", "", true, false),
+        ("Sam", "Lee", true, false),
+        ("Sam", "Sam", true, true),
+    ] {
+        let mut signals = [before, after].into_iter();
+        let mut captured = false;
+        let result = capture_if_current(
+            Some("Sam"),
+            || Ok(signals.next().unwrap().into()),
+            || {
+                captured = true;
+                Ok(())
+            },
+        )
+        .unwrap();
+        assert_eq!(captured, called);
+        assert_eq!(result, keep);
+    }
+    assert!(capture_if_current(
+        None,
+        || panic!("ordinary capture must not probe Teams"),
+        || Ok(())
+    )
+    .unwrap());
+    let mut signals = [Ok("Sam".into()), Err("Window closed".into())].into_iter();
+    assert!(capture_if_current(Some("Sam"), || signals.next().unwrap(), || Ok(())).is_err());
+}
+
 #[tauri::command]
 pub async fn add_screen(
     app: tauri::AppHandle,
@@ -52,6 +100,7 @@ pub async fn add_screen(
     similar: Option<bool>,
     heic: Option<bool>,
     shared_region: Option<String>,
+    shared_presenter: Option<String>,
     margins: Option<[u8; 4]>,
     target: Option<String>,
 ) -> Result<Option<PathBuf>, String> {
@@ -90,15 +139,16 @@ pub async fn add_screen(
                     return Ok(None);
                 };
                 crop = inner;
-                if presenter(window, true)? != expected {
-                    return Ok(None);
-                }
             }
-            window_request(Some((window, &path)), crop)?;
-            if let Some(expected) = shared_region.as_deref() {
-                if presenter(window, true)? != expected {
-                    return Ok(None);
-                }
+            let region = shared_region.is_some();
+            let expected = shared_region.as_deref().or(shared_presenter.as_deref());
+            if !capture_if_current(
+                expected,
+                || presenter(window, region),
+                || window_request(Some((window, &path)), crop).map(|_| ()),
+            )? {
+                // PendingImage drops the transient file before OCR or persistence.
+                return Ok(None);
             }
             let state = app.state::<App>();
             recording(&state, &key)?;

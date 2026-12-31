@@ -10,9 +10,9 @@ from pathlib import Path
 
 if "unique_turns" not in globals():
     if __package__:
-        from .echo import unique_turns
+        from .echo import unique_turns, split_pauses
     else:
-        from echo import unique_turns
+        from echo import unique_turns, split_pauses
 
 
 def preview(turns):
@@ -174,13 +174,14 @@ def follow(model, paths, language, done, voices=None):
                     continue
             started=perf_counter()
             segments, _ = model.transcribe(
-                audio, language=language, vad_filter=True,
+                audio, language=language, vad_filter=True, word_timestamps=True,
                 vad_parameters={"min_silence_duration_ms": int(os.getenv("OPENVOXIS_SILENCE", "2000")),
                             "min_speech_duration_ms": int(os.getenv("OPENVOXIS_MIN_SPEECH", "0"))},
                 no_speech_threshold=int(os.getenv("OPENVOXIS_NO_SPEECH", "60")) / 100,
                 condition_on_previous_text=os.getenv("OPENVOXIS_PREVIOUS_TEXT") == "1")
             keep = [item for item in turns[path] if item[0] < start / 48000]
-            accepted = [s for s in segments if s.text.strip()]
+            separated = split_pauses(segments, int(os.getenv("OPENVOXIS_SILENCE", "2000")))
+            accepted = [s for s in separated if s.text.strip()]
             if guard and path.stem == "system":
                 guard.remember(start, end, audio, bool(accepted))
             revised = [(start / 48000 + s.start, path.stem, s.text.strip()) for s in accepted]
