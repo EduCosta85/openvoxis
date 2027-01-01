@@ -38,6 +38,7 @@ const monotonic=w.performance.now.bind(w.performance);
 w.performance.now=()=>monotonic()+clock;
 let speakerName="Sam",added=false;
 const region=JSON.stringify(["Sam",[1280,800,120,80,980,620]]);
+let batchAction;
 let snapshot=null,accessChecks=0,confirmed=null;
 let counter=0;
 w.navigator.clipboard={writeText:async v=>{copied=v}};
@@ -46,7 +47,10 @@ w.__TAURI_INTERNALS__={convertFileSrc:path=>"file://"+path,transformCallback:()=
   case "due_audio":
     if(queued||row?.status!=="completed")return [];
     await wait(350);
-    return [row.id];
+    return [{id:row.id,tracks:2,images:1,bytes:10485760,expiry:"1000",files:{}}];
+  case "review_expired":
+    batchAction=a;
+    throw "Synthetic changed media";
   case "retention":
     if(a.confirm){confirmed=a;throw "Audio is protected or the deadline changed"}
     return {expiry:1000,due:true,eligible:true,deleted:false,invalid:false};
@@ -220,6 +224,9 @@ async function run(){
  }
  if(!queued){
    await click(find("summary","Local diagnostics"));
+   await input(find("label","Default glossary").querySelector("textarea")," Vox \nvox\nOpenVoxis");
+   await click(find("button","Save default glossary"));
+   assert.equal(w.localStorage.getItem("default-glossary"),"Vox\nOpenVoxis");
    await click(find("summary","Transcription model"));
    await click(find("button","Download, validate and use"));
    await click(find("button","Cancel setup"));
@@ -267,6 +274,7 @@ async function run(){
  }
  await click(find("label","Microphone").querySelector("input"));
  await click(find("summary","Prepare meeting"));
+ if(!queued)assert.equal(find("label","Glossary").querySelector("textarea").value,"Vox\nOpenVoxis");
  await input(find("label","Agenda,").querySelector("textarea"),"First\nSecond");
  await click(find("summary","Meeting cards"));
  await input(find("label","Card title").querySelector("input"),"Planning");
@@ -369,7 +377,23 @@ async function run(){
    assert.equal(doc.querySelector("progress"),null);
    return;
  }
- await click(await waitFor("summary","Expired audio"));
+ await click(await waitFor("summary","Expired media"));
+ await click(find("button","Decide later"));
+ assert.equal(batchAction,undefined);
+ await click(find("button","Expired media"));
+ await click(find("summary","Expired media"));
+ assert.match(doc.body.textContent,/10.0 MiB/);
+ await click(find("button","Delete listed audio and screens"));
+ assert.equal(batchAction,undefined);
+ await click(find("button","Confirm permanent batch deletion"));
+ assert.equal(batchAction.action,"delete");
+ assert.equal(batchAction.expected[0].id,row.id);
+ assert.match(doc.body.textContent,/Synthetic changed media/);
+ await wait(450);
+ await click(find("button","Keep all forever"));
+ await click(find("button","Confirm retention change"));
+ assert.equal(batchAction.action,"keep");
+ await wait(450);
  await click(await waitFor("button","Delete expired audio"));
  assert.equal(confirmed,null);
  await click(find("button","Confirm permanent deletion"));

@@ -132,3 +132,12 @@ Use Outro prazo, informe de 1 a 3.650 dias e clique em Aplicar prazo. Antes da g
 Novas importações do Recorder preservam a preferência por reunião, inclusive Nunca apagar. Um prazo desconhecido mantém o áudio sem vencimento. A importação registra as trilhas copiadas e mantém o áudio protegido até uma transcrição local completa dessas trilhas. Os arquivos originais e as reuniões já importadas permanecem como estavam.
 
 Consulte a [auditoria funcional](auditoria-funcional.md) para conferir os testes, limites e resultados por categoria.
+
+### Revisar mídia vencida
+
+Confira as reuniões, as quantidades de faixas e imagens e o espaço ocupado antes de confirmar. Você pode adiar por 30 dias, guardar sem prazo, decidir depois ou excluir permanentemente os áudios e as telas da lista. A exclusão mantém as notas, a transcrição e o texto extraído das telas. Se a lista mudar antes da confirmação, revise novamente. Em caso de erro de disco, confira a lista atualizada. Arquivos já excluídos não são restaurados.
+
+### Preparar e localizar reuniões
+
+Em Diagnóstico local, salve um termo por linha no glossário padrão. Para apagar o padrão, salve o campo vazio. A personalização de uma reunião vale só para ela. O padrão fica no dispositivo e não altera o histórico.
+Na biblioteca, combine tags e locutores com busca, favoritos e notas. A contagem por locutor inclui nomes importados e considera cada reunião uma vez. Filtros de tags e locutores que desaparecerem do histórico são removidos.

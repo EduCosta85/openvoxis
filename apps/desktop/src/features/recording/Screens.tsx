@@ -112,7 +112,16 @@ export function Screens({id,at,pt,jump,live,onFrames}:{onFrames?:(frames:Frame[]
    onFrames?.(valid);
    return valid;
  }
- useEffect(()=>{void refresh().catch(e=>setError(String(e)))},[id]);
+ useEffect(()=>{
+   const reload=()=>void refresh().catch(e=>setError(String(e)));
+   const changed=(event:Event)=>{
+     const info=(event as CustomEvent).detail;
+     if(info.reload||info.deletedIds?.includes(id))reload();
+   };
+   reload();
+   window.addEventListener("retention-changed",changed);
+   return ()=>window.removeEventListener("retention-changed",changed);
+ },[id]);
  async function action(mode:"capture"|"choose"|"delete"){
    setBusy(true);setError("");
    try{

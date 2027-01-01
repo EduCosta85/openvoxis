@@ -400,27 +400,137 @@ fn imports_legacy_without_touching_originals() {
     fs::remove_dir_all(dir).unwrap();
 }
 
-#[tauri::command]
-pub fn due_audio(app: State<App>) -> Result<Vec<String>, String> {
-    let ids = app
-        .0
-        .lock()
-        .map_err(err)?
-        .due_audio(app.1.now_ms())
-        .map_err(err)?;
-    Ok(ids
-        .into_iter()
-        .filter(|id| {
-            if Uuid::parse_str(id).is_err() {
-                return false;
+fn inventory(db: &Store, root: &Path, id: &str) -> Result<Option<Value>, String> {
+    use std::collections::BTreeMap;
+    let dir = root.join(Uuid::parse_str(id).map_err(err)?.to_string());
+    if root.is_symlink() || dir.is_symlink() {
+        return Err("Linked meeting directory".into());
+    }
+    let mut files = BTreeMap::new();
+    let mut bytes = 0u64;
+    let mut images = 0;
+    let mut add = |path: &Path, image: bool| -> Result<(), String> {
+        let name = path
+            .file_name()
+            .and_then(|n| n.to_str())
+            .ok_or("Missing filename")?;
+        if path.parent() != Some(dir.as_path())
+            || path.is_symlink()
+            || (image
+                && !(name.starts_with("screen-")
+                    && (name.ends_with(".png") || name.ends_with(".heic"))))
+        {
+            return Err("Invalid media reference".into());
+        }
+        if files.contains_key(name) || !path.try_exists().map_err(err)? {
+            return Ok(());
+        }
+        let meta = path.symlink_metadata().map_err(err)?;
+        if !meta.is_file() {
+            return Err("Invalid media file".into());
+        }
+        let modified = meta
+            .modified()
+            .map_err(err)?
+            .duration_since(UNIX_EPOCH)
+            .map_err(err)?
+            .as_nanos();
+        files.insert(name.to_owned(), format!("{}-{modified}", meta.len()));
+        bytes = bytes.saturating_add(meta.len());
+        if image {
+            images += 1;
+        }
+        Ok(())
+    };
+    for name in ["mic.wav", "system.wav", "system.m4a"] {
+        add(&dir.join(name), false)?;
+    }
+    let raw = db.get(id, "screens").map_err(err)?;
+    if !raw.is_empty() {
+        for event in serde_json::from_str::<Vec<Value>>(&raw).map_err(err)? {
+            if !event.is_object() {
+                return Err("Invalid screen metadata".into());
             }
-            let folder = app.3.join(id);
-            !folder.is_symlink()
-                && ["mic.wav", "system.wav", "system.m4a"]
-                    .iter()
-                    .any(|name| folder.join(name).is_file())
-        })
-        .collect())
+            if !event["path"].is_null() {
+                add(
+                    Path::new(event["path"].as_str().ok_or("Invalid image path")?),
+                    true,
+                )?;
+            }
+        }
+    }
+    if files.is_empty() {
+        return Ok(None);
+    }
+    let expiry = db.get(id, "expires").map_err(err)?;
+    Ok(Some(
+        serde_json::json!({"id":id,"expiry":expiry,"files":files,"images":images,"bytes":bytes,"tracks":files.len()-images}),
+    ))
+}
+
+fn expired(db: &Store, root: &Path, now: i64) -> Result<Vec<Value>, String> {
+    let mut entries = vec![];
+    for id in db.due_audio(now).map_err(err)? {
+        if let Some(item) = inventory(db, root, &id)? {
+            entries.push(item);
+        }
+    }
+    Ok(entries)
+}
+
+#[tauri::command]
+pub fn due_audio(app: State<App>) -> Result<Vec<Value>, String> {
+    let db = app.0.lock().map_err(err)?;
+    expired(&db, &app.3, app.1.now_ms())
+}
+
+fn apply_review(
+    db: &Store,
+    root: &Path,
+    now: i64,
+    expected: &[Value],
+    action: &str,
+) -> Result<(), String> {
+    if !matches!(action, "keep" | "extend" | "delete") || expected.is_empty() {
+        return Err("Invalid review".into());
+    }
+    // Under the application's storage lock, re-check the entire displayed set
+    // before touching any file. No paths from the webview are used for deletion.
+    let current = expired(db, root, now)?;
+    if current != expected {
+        return Err("Media or deadlines changed. Review the list again.".into());
+    }
+    for entry in current {
+        let id = entry["id"].as_str().ok_or("Missing meeting")?;
+        if action == "delete" {
+            let dir = root.join(id);
+            screen::clear(db, &dir, id)?;
+            remove_tracks(&dir, "audio")?;
+            db.tracks_removed(id, "audio", true).map_err(err)?;
+        } else {
+            let deadline = if action == "keep" {
+                -1
+            } else {
+                first_deadline(now, "30")
+            };
+            db.put(id, "expires", &deadline.to_string()).map_err(err)?;
+        }
+    }
+    Ok(())
+}
+
+#[tauri::command]
+pub fn review_expired(app: State<App>, expected: Vec<Value>, action: String) -> Result<(), String> {
+    let _lease = jobs::Transcription::acquire()?;
+    let db = app.0.lock().map_err(err)?;
+    if app
+        .3
+        .parent()
+        .is_none_or(|root| models::invalid_saved(root).is_some())
+    {
+        return Err("Check transcription preferences".into());
+    }
+    apply_review(&db, &app.3, app.1.now_ms(), &expected, &action)
 }
 
 pub fn first_deadline(now: i64, raw: &str) -> i64 {
@@ -896,6 +1006,70 @@ fn legacy_dual_track_archive_round_trip() {
     remove_tracks(&dest, "audio").unwrap();
     for (path, bytes) in originals {
         assert_eq!(fs::read(path).unwrap(), bytes);
+    }
+    fs::remove_dir_all(root).unwrap();
+}
+
+#[test]
+fn batch_review_rechecks_files_and_deadlines_before_deleting_any_media() {
+    let root = std::env::temp_dir().join(Uuid::new_v4().to_string());
+    let db = Store::open(Path::new(":memory:")).unwrap();
+    let mut ids = vec![];
+    for _ in 0..2 {
+        db.start(0).unwrap();
+        let id = db.list(1).unwrap().remove(0).id;
+        db.stop(&id, 10).unwrap();
+        db.publish(&id, "Hello").unwrap();
+        db.edit(&id, "Demo", "Notes", "QA", true).unwrap();
+        db.put(&id, "expires", "15").unwrap();
+        db.put(&id, "all_tracks", "yes").unwrap();
+        let dir = root.join(&id);
+        fs::create_dir_all(&dir).unwrap();
+        fs::write(dir.join("system.wav"), b"sample").unwrap();
+        let image = dir.join("screen-test.png");
+        fs::write(&image, b"PNG").unwrap();
+        db.put(
+            &id,
+            "screens",
+            &serde_json::json!([{"path":image,"text":"OCR","description":"Chart","at":1}])
+                .to_string(),
+        )
+        .unwrap();
+        ids.push(id);
+    }
+    let original = expired(&db, &root, 20).unwrap();
+    assert_eq!(original.len(), 2);
+    assert_eq!(original[0]["bytes"], 9);
+    assert_eq!(original[0]["images"], 1);
+    db.put(&ids[1], "expires", "30").unwrap();
+    assert!(apply_review(&db, &root, 20, &original, "delete").is_err());
+    db.put(&ids[1], "expires", "15").unwrap();
+    db.enqueue(&ids[1]).unwrap();
+    assert!(apply_review(&db, &root, 20, &original, "delete").is_err());
+    db.publish(&ids[1], "Hello").unwrap();
+    fs::write(root.join(&ids[1]).join("mic.wav"), b"new").unwrap();
+    assert!(apply_review(&db, &root, 20, &original, "delete").is_err());
+    assert!(root.join(&ids[0]).join("system.wav").exists());
+    let current = expired(&db, &root, 20).unwrap();
+    apply_review(&db, &root, 20, &current, "extend").unwrap();
+    assert!(expired(&db, &root, 21).unwrap().is_empty());
+    let later = first_deadline(20, "30");
+    let pending = expired(&db, &root, later).unwrap();
+    apply_review(&db, &root, later, &pending, "keep").unwrap();
+    for id in &ids {
+        assert_eq!(db.get(id, "expires").unwrap(), "-1");
+        assert!(root.join(id).join("screen-test.png").exists());
+        db.put(id, "expires", "15").unwrap();
+    }
+    apply_review(&db, &root, 20, &current, "delete").unwrap();
+    for row in db.list(21).unwrap() {
+        assert_eq!(row.notes, "Notes");
+        assert_eq!(row.transcript, "Hello");
+        let events: Value = serde_json::from_str(&db.get(&row.id, "screens").unwrap()).unwrap();
+        assert!(events[0]["path"].is_null());
+        assert_eq!(events[0]["text"], "OCR");
+        assert_eq!(events[0]["description"], "Chart");
+        assert_eq!(fs::read_dir(root.join(row.id)).unwrap().count(), 0);
     }
     fs::remove_dir_all(root).unwrap();
 }

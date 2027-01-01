@@ -281,6 +281,7 @@ fn main() {
             screen::describe_frame,
             media::retention,
             media::due_audio,
+            media::review_expired,
             media::import_files,
             media::remove_content,
             meeting::mark,

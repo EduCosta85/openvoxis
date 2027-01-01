@@ -1,3 +1,4 @@
+import {glossaryTerms,speakerIndex} from "./library";
 import {ContextCards,type ContextCard} from "./ContextCards";
 import {LegacySettings} from "./LegacySettings";
 import {turnLimit} from "./legacy";
@@ -34,7 +35,9 @@ export function Simulator() {
   const t = messages[lang];
   const pt = lang === "pt-BR";
   const [automaticDefault,setAutomaticDefault]=useState(localStorage.getItem("assistant-default")!=="false");
-  const [plan,setPlan]=useState({agenda:"",glossary:"",cards:[] as ContextCard[],minutes:0,retentionDays:30,automatic:automaticDefault});
+  const [defaultTerms,setDefaultTerms]=useState(()=>localStorage.getItem("default-glossary")||"");
+  const [terms,setTerms]=useState(defaultTerms);
+  const [plan,setPlan]=useState({agenda:"",glossary:defaultTerms,cards:[] as ContextCard[],minutes:0,retentionDays:30,automatic:automaticDefault});
   const [assistantModel,setAssistantModel]=useState(localStorage.getItem("ollama")||"");
   useEffect(()=>{
     const sync=()=>setAssistantModel(localStorage.getItem("ollama")||"");
@@ -161,10 +164,17 @@ export function Simulator() {
     setReview("");
     window.dispatchEvent(new CustomEvent("retention-changed",{detail:{}}));
   }
-  const library=rows.filter(row=>row!==active);
+  const library=useMemo(()=>rows.filter(row=>row!==active),[rows,active]);
+  const people=useMemo(()=>speakerIndex(library),[library]);
   const tags=new Map<string,number>();
   for(const row of library)for(const key of new Set(tagList(row.tags).map(t=>t.toLowerCase())))tags.set(key,(tags.get(key)||0)+1);
-  const past = rows.filter(row => row !== active && (!speaker||row.transcript.includes("] "+speaker+": ")) && (!notesOnly||row.notes.trim()) && (!tag||tagList(row.tags).some(t=>t.toLowerCase()===tag)) && (!stars || row.starred) &&
+  const missingTag=!!tag&&!tags.has(tag),missingSpeaker=!!speaker&&!people.has(speaker);
+  useEffect(()=>{
+    if(missingTag)setTag("");
+    if(missingSpeaker)setSpeaker("");
+  },[missingTag,missingSpeaker]);
+  const filterCount=[tag,speaker,stars,notesOnly,query.trim()].filter(Boolean).length;
+  const past = rows.filter(row => row !== active && (!speaker||people.get(speaker)?.has(row.id)) && (!notesOnly||row.notes.trim()) && (!tag||tagList(row.tags).some(t=>t.toLowerCase()===tag)) && (!stars || row.starred) &&
     [row.id,row.title,row.notes,row.tags,showNames(row.transcript,profiles)].join(" ").toLowerCase().includes(query.trim().toLowerCase()));
 
   const speech=useSpeechProgress(pt,()=>{
@@ -235,7 +245,7 @@ export function Simulator() {
     setBusy(true);
     try {
       const data=await sessions(action, active?.id, mic, system, live&&!recovery, language, devices.some(([id])=>id===input)?input:"",acoustic,manual||recovery,action==="start"&&real?{...plan,model:plan.automatic&&live&&!manual&&!recovery?assistantModel.trim():""}:undefined);
-      if(action==="start"&&real)setPlan({agenda:"",glossary:"",cards:[] as ContextCard[],minutes:0,retentionDays:30,automatic:automaticDefault});
+      if(action==="start"&&real)setPlan({agenda:"",glossary:defaultTerms,cards:[] as ContextCard[],minutes:0,retentionDays:30,automatic:automaticDefault});
       capturing.current=data.some(r=>r.status==="running");
       setRows(data);
       if(!data.some(r=>r.status==="running"))void processQueue();
@@ -310,6 +320,20 @@ export function Simulator() {
     </aside>}
     <details onToggle={e=>{setMetrics(e.currentTarget.open);if(e.currentTarget.open)check()}}>
       <summary>{pt?"Diagnóstico local":"Local diagnostics"}</summary>
+      <label>{pt?"Glossário padrão (um termo por linha)":"Default glossary (one term per line)"}
+        <textarea maxLength={2000} value={terms} onChange={e=>setTerms(e.target.value)}/>
+      </label>
+      <small>{pt?"Salvo neste dispositivo para novas reuniões. Edite o glossário da próxima reunião separadamente.":"Stored on this device for new meetings. You can edit the next meeting’s glossary separately."}</small>
+      <button disabled={terms===defaultTerms||busy} onClick={()=>{
+        const value=glossaryTerms(terms);
+        try{
+          if(value)localStorage.setItem("default-glossary",value);
+          else localStorage.removeItem("default-glossary");
+          setPlan(old=>old.glossary===defaultTerms?{...old,glossary:value}:old);
+          setDefaultTerms(value);
+          setTerms(value);
+        }catch(e){setWarning(String(e))}
+      }}>{pt?"Salvar glossário padrão":"Save default glossary"}</button>
       <label><input type="checkbox" checked={automaticDefault} onChange={e=>{
         const enabled=e.target.checked;
         localStorage.setItem("assistant-default",String(enabled));setAutomaticDefault(enabled);
@@ -348,7 +372,7 @@ export function Simulator() {
         {real&&!active&&<details>
           <summary>{pt?"Preparar reunião":"Prepare meeting"}</summary>
           <label>{pt?"Pauta, um assunto por linha":"Agenda, one topic per line"}<textarea maxLength={12000} value={plan.agenda} onChange={e=>setPlan({...plan,agenda:e.target.value})}/></label>
-          <label>{pt?"Glossário":"Glossary"}<input maxLength={2000} value={plan.glossary} onChange={e=>setPlan({...plan,glossary:e.target.value})}/></label>
+          <label>{pt?"Glossário":"Glossary"}<textarea maxLength={2000} value={plan.glossary} onChange={e=>setPlan({...plan,glossary:e.target.value})}/></label>
           <ContextCards pt={pt} cards={plan.cards} change={cards=>setPlan({...plan,cards})}/>
           <label>{pt?"Duração prevista em minutos":"Planned minutes"}<input type="number" min={1} max={1440} value={plan.minutes||""} onChange={e=>setPlan({...plan,minutes:Math.max(0,Math.min(1440,Math.floor(Number(e.target.value))))})}/></label>
           <label>{pt?"Revisar áudio após a transcrição":"Review audio after transcription"}
@@ -452,12 +476,12 @@ export function Simulator() {
       <label><input type="checkbox" checked={stars} onChange={e=>setStars(e.target.checked)}/>{pt?"Favoritas":"Favorites"} ({library.filter(r=>r.starred).length})</label>
       <label><input type="checkbox" checked={notesOnly} onChange={e=>setNotesOnly(e.target.checked)}/>{pt?"Com notas":"Has notes"} ({library.filter(r=>r.notes.trim()).length})</label>
       <select value={tag} onChange={e=>setTag(e.target.value)}><option value="">{pt?"Todas as tags":"All tags"}</option>{Array.from(tags.keys()).sort().map(v=><option key={v} value={v}>{v} ({tags.get(v)})</option>)}</select>
-      {!!Object.keys(profiles).length&&<select value={speaker} onChange={e=>setSpeaker(e.target.value)}>
+      {!!people.size&&<select value={speaker} onChange={e=>setSpeaker(e.target.value)}>
         <option value="">{pt?"Todos os locutores":"All speakers"}</option>
-        {Object.entries(profiles).map(([id,name])=><option key={id} value={id}>{name} · {rows.filter(r=>r.transcript.includes("] "+id+": ")).length}</option>)}
+        {Array.from(people,([id,matches])=><option key={id} value={id}>{Object.hasOwn(profiles,id)?profiles[id]:id} · {matches.size}</option>)}
       </select>}
       <span>{past.length} / {rows.length-(active?1:0)}</span>
-      <button onClick={()=>{setSpeaker("");setQuery("");setStars(false);setNotesOnly(false);setTag("")}}>{pt?"Limpar":"Clear"}</button>
+      <button onClick={()=>{setSpeaker("");setQuery("");setStars(false);setNotesOnly(false);setTag("")}}>{pt?"Limpar":"Clear"} ({filterCount})</button>
     </div>
     {!busy && !past.length && <p>{t.empty}</p>}
     {past.map(row => <div key={row.id}><article>
@@ -538,7 +562,16 @@ function Tracks({drafts,raw,profiles,refresh,row,pt,update,locked,remove,reviewi
     if(dirty)drafts.set(row.id,draft);
     else drafts.delete(row.id);
   },[dirty,draft,drafts,row.id]);
-  useEffect(()=>{void invoke<string[]>("tracks",{id}).then(setPaths).catch(e=>setMessage(String(e)))},[id]);
+  useEffect(()=>{
+    function reload(){void invoke<string[]>("tracks",{id}).then(setPaths).catch(e=>setMessage(String(e)))}
+    const changed=(event:Event)=>{
+      const info=(event as CustomEvent).detail;
+      if(info.reload||info.deletedIds?.includes(id))reload();
+    };
+    reload();
+    window.addEventListener("retention-changed",changed);
+    return ()=>window.removeEventListener("retention-changed",changed);
+  },[id]);
   const [opened,setOpened]=useState(false);
   const [frames,setFrames]=useState<Frame[]>([]);
   const moments=useMemo(()=>opened?timeline(raw,draft.notes,frames):[],[opened,raw,draft.notes,frames]);

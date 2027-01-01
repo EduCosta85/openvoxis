@@ -163,3 +163,14 @@ test("note actions preserve duplicate timestamps, blank lines and emoji offsets"
   assert.equal(withoutNote(text,0,rows[0].end),"\n[00:01] A\n[00:01] A");
   assert.equal(withoutNote("solo",0,4),"");
 });
+
+import {speakerIndex,glossaryTerms} from "../apps/desktop/src/features/recording/library.ts";
+test("count meetings per speaker, including imported names",()=>{
+  const index=speakerIndex([{id:"a",transcript:"[00:01] Lee: hi\n[00:02] Lee: [00:03] Ana: quote\n[00:05] system: audio"},
+    {id:"b",transcript:"[01:00:09] Lee: hello\n[60:10] voice-123: yes"}]);
+  assert.deepEqual([...index.keys()],["Lee","voice-123"]);
+  assert.deepEqual([...index.get("Lee")],["a","b"]);
+});
+test("default glossary preserves first spelling",()=>{
+  assert.equal(glossaryTerms(" Áudio \r\náudio\n\n Open Vox "),"Áudio\nOpen Vox");
+});
