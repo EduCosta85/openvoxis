@@ -1,8 +1,9 @@
+import {meetingLabel} from "./library";
 import {invoke} from "@tauri-apps/api/core";
 import {useEffect,useState} from "react";
 
 type Policy={pendingDays?:number|null;invalid:boolean;expiry:number;due:boolean;eligible:boolean;deleted:boolean};
-export function Retention({id,pt,onDeleted}:{id:string;pt:boolean;onDeleted:()=>void}){
+export function Retention({zone,id,pt,onDeleted}:{zone:string;id:string;pt:boolean;onDeleted:()=>void}){
  const [policy,setPolicy]=useState<Policy>();
  const [confirming,setConfirming]=useState(false);
  const [error,setError]=useState("");
@@ -30,7 +31,7 @@ export function Retention({id,pt,onDeleted}:{id:string;pt:boolean;onDeleted:()=>
  return <div className="filters">
    <span>{pt?"Revisar áudio":"Review audio"} · {policy.pendingDays!=null&&policy.pendingDays>=0?
      (pt?"Após transcrição completa, revisar em ":"After full transcription, review in ")+policy.pendingDays+(pt?" dias":" days"):
-     policy.invalid?(pt?"Prazo inválido. Escolha um novo prazo.":"Invalid deadline. Set a new deadline."):policy.expiry<0?pt?"Sem prazo":"No deadline":new Date(policy.expiry).toLocaleDateString()}</span>
+     policy.invalid?(pt?"Prazo inválido. Escolha um novo prazo.":"Invalid deadline. Set a new deadline."):policy.expiry<0?pt?"Sem prazo":"No deadline":new Date(policy.expiry).toLocaleDateString(pt?"pt-BR":"en",{timeZone:zone||undefined})}</span>
    <select value="" onChange={e=>check(Number(e.target.value))}>
      <option value="" disabled>{pt?"Alterar prazo":"Set deadline"}</option>
      <option value="-1">{pt?"Nunca apagar":"Keep forever"}</option>
@@ -46,7 +47,7 @@ export function Retention({id,pt,onDeleted}:{id:string;pt:boolean;onDeleted:()=>
 type ExpiredMedia={id:string;expiry:string;files:Record<string,string>;tracks:number;images:number;bytes:number};
 type ReviewAction="keep"|"extend"|"delete";
 
-export function DueAudio({rows,pt}:{rows:{id:string;title:string;started_ms:number}[];pt:boolean}){
+export function DueAudio({zone,rows,pt}:{zone:string;rows:{id:string;title:string;started_ms:number}[];pt:boolean}){
  const [due,setDue]=useState<ExpiredMedia[]>([]);
  const [error,setError]=useState("");
  const [failure,setFailure]=useState("");
@@ -83,7 +84,7 @@ export function DueAudio({rows,pt}:{rows:{id:string;title:string;started_ms:numb
  }
  if(error)return <p role="alert">{error} <button onClick={()=>setRetry(n=>n+1)}>{label("Tentar novamente","Retry")}</button></p>;
  if(!due.length)return failure?<p role="alert">{failure}</p>:null;
- const titles=new Map(rows.map(row=>[row.id,row.title||new Date(row.started_ms).toLocaleString()]));
+ const titles=new Map(rows.map(row=>[row.id,meetingLabel(row,pt?"pt-BR":"en",zone)]));
  const totals=due.reduce((sum,item)=>({tracks:sum.tracks+item.tracks,images:sum.images+item.images,bytes:sum.bytes+item.bytes}),{tracks:0,images:0,bytes:0});
  const summary=label("Mídia com prazo vencido","Expired media")+" · "+due.length+" · "+(totals.bytes/1048576).toFixed(1)+" MiB";
  if(later)return <button onClick={()=>setLater(false)}>{summary}</button>;
@@ -97,7 +98,7 @@ export function DueAudio({rows,pt}:{rows:{id:string;title:string;started_ms:numb
     {due.map(item=><article key={item.id}>
       <strong>{titles.get(item.id)||item.id}</strong>
       <span>{item.tracks} {label("trilha(s)","track(s)")} · {item.images} {label("imagem(ns)","image(s)")} · {(item.bytes/1048576).toFixed(1)} MiB</span>
-      {!action&&<Retention id={item.id} pt={pt} onDeleted={()=>setDue(old=>old.filter(entry=>entry.id!==item.id))}/>}
+      {!action&&<Retention zone={zone} id={item.id} pt={pt} onDeleted={()=>setDue(old=>old.filter(entry=>entry.id!==item.id))}/>}
     </article>)}
     {action?<div role="alert">
       <p>{choices[action]} · {due.length} {label("reunião(ões)","meeting(s)")}</p>

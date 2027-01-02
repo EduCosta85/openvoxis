@@ -174,3 +174,20 @@ test("count meetings per speaker, including imported names",()=>{
 test("default glossary preserves first spelling",()=>{
   assert.equal(glossaryTerms(" Áudio \r\náudio\n\n Open Vox "),"Áudio\nOpen Vox");
 });
+
+import {namedSpeakers,meetingLabel} from "../apps/desktop/src/features/recording/library.ts";
+test("named speaker filter excludes anonymous profiles without conflating equal names",()=>{
+  const a="voice-"+"a".repeat(32),b="voice-"+"b".repeat(32);
+  const index=speakerIndex([{id:"x",transcript:[a,b,"Speaker 1","Lee"].map(name=>"[00:01] "+name+": hello").join("\n")}]);
+  assert.deepEqual([...namedSpeakers(index,{[a]:"Voice aaaaaa"})],[["Lee","Lee"]]);
+  const names=namedSpeakers(index,{[a]:"Lee",[b]:"Lee"});
+  assert.deepEqual([...names.keys()],[a,b,"Lee"]);
+  assert.equal(new Set(names.values()).size,3);
+});
+test("review and history distinguish repeated titles in the selected zone and fall back to ID",()=>{
+  const row={id:"meeting-2",title:" Sync ",started_ms:Date.UTC(2025,0,1,1)};
+  assert.match(meetingLabel(row,"pt-BR","America/Sao_Paulo"),/^Sync · 31\/12\/2024/);
+  assert.match(meetingLabel(row,"pt-BR","UTC"),/^Sync · 01\/01\/2025/);
+  assert.equal(meetingLabel({...row,started_ms:NaN},"en",""),"Sync · meeting-2");
+  assert.equal(meetingLabel({...row,title:"",started_ms:0},"en",""),"meeting-2");
+});

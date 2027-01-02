@@ -1,4 +1,4 @@
-import {glossaryTerms,speakerIndex} from "./library";
+import {glossaryTerms,speakerIndex,namedSpeakers,meetingLabel} from "./library";
 import {ContextCards,type ContextCard} from "./ContextCards";
 import {LegacySettings} from "./LegacySettings";
 import {turnLimit} from "./legacy";
@@ -116,7 +116,11 @@ export function Simulator() {
     finally{setSwitching(false)}
   }
   const [profiles,setProfiles]=useState<Profiles>({});
-  useEffect(()=>{void voices().then(setProfiles).catch(e=>setWarning(String(e)))},[rows]);
+  useEffect(()=>{
+    let current=true;
+    void voices().then(value=>{if(current)setProfiles(value)}).catch(e=>{if(current)setWarning(String(e))});
+    return ()=>{current=false};
+  },[rows]);
   const [query,setQuery]=useState("");
   const [stars,setStars]=useState(false);
   const [liveNote,setLiveNote]=useState("");
@@ -166,9 +170,10 @@ export function Simulator() {
   }
   const library=useMemo(()=>rows.filter(row=>row!==active),[rows,active]);
   const people=useMemo(()=>speakerIndex(library),[library]);
+  const names=useMemo(()=>namedSpeakers(people,profiles),[people,profiles]);
   const tags=new Map<string,number>();
   for(const row of library)for(const key of new Set(tagList(row.tags).map(t=>t.toLowerCase())))tags.set(key,(tags.get(key)||0)+1);
-  const missingTag=!!tag&&!tags.has(tag),missingSpeaker=!!speaker&&!people.has(speaker);
+  const missingTag=!!tag&&!tags.has(tag),missingSpeaker=!!speaker&&!names.has(speaker);
   useEffect(()=>{
     if(missingTag)setTag("");
     if(missingSpeaker)setSpeaker("");
@@ -453,7 +458,7 @@ export function Simulator() {
       <button disabled={stoppingImport} onClick={()=>void cancelImport()}>{stoppingImport?(pt?"Cancelando…":"Cancelling…"):(pt?"Cancelar importação":"Cancel import")}</button>
       <small>{pt?"As reuniões já importadas serão mantidas.":"Already imported meetings will be kept."}</small>
     </section>}
-    {checks&&!recovery&&!active&&!busy&&!review&&!job&&<DueAudio rows={rows} pt={pt}/>}
+    {checks&&!recovery&&!active&&!busy&&!review&&!job&&<DueAudio zone={zone} rows={rows} pt={pt}/>}
     {(!!queued.length||paused||!!job)&&<section>
       <h3>{pt?"Fila de transcrição":"Transcription queue"} · {queued.length}</h3>
       <button disabled={!!review} onClick={toggleQueue}>{paused?(pt?"Retomar fila":"Resume queue"):job?(pt?"Pausar após esta reunião":"Pause after this meeting"):(pt?"Pausar fila":"Pause queue")}</button>
@@ -476,19 +481,19 @@ export function Simulator() {
       <label><input type="checkbox" checked={stars} onChange={e=>setStars(e.target.checked)}/>{pt?"Favoritas":"Favorites"} ({library.filter(r=>r.starred).length})</label>
       <label><input type="checkbox" checked={notesOnly} onChange={e=>setNotesOnly(e.target.checked)}/>{pt?"Com notas":"Has notes"} ({library.filter(r=>r.notes.trim()).length})</label>
       <select value={tag} onChange={e=>setTag(e.target.value)}><option value="">{pt?"Todas as tags":"All tags"}</option>{Array.from(tags.keys()).sort().map(v=><option key={v} value={v}>{v} ({tags.get(v)})</option>)}</select>
-      {!!people.size&&<select value={speaker} onChange={e=>setSpeaker(e.target.value)}>
+      {!!names.size&&<select value={speaker} onChange={e=>setSpeaker(e.target.value)}>
         <option value="">{pt?"Todos os locutores":"All speakers"}</option>
-        {Array.from(people,([id,matches])=><option key={id} value={id}>{Object.hasOwn(profiles,id)?profiles[id]:id} · {matches.size}</option>)}
+        {Array.from(names).sort((a,b)=>a[1].localeCompare(b[1],lang)).map(([id,name])=><option key={id} value={id}>{name} · {people.get(id)?.size}</option>)}
       </select>}
       <span>{past.length} / {rows.length-(active?1:0)}</span>
       <button onClick={()=>{setSpeaker("");setQuery("");setStars(false);setNotesOnly(false);setTag("")}}>{pt?"Limpar":"Clear"} ({filterCount})</button>
     </div>
     {!busy && !past.length && <p>{t.empty}</p>}
     {past.map(row => <div key={row.id}><article>
-      <time>{row.starred && "★ "}{row.title && row.title+" · "}{new Date(row.started_ms).toLocaleString(lang,{timeZone:zone||undefined})}</time>
+      <time>{row.starred && "★ "}{meetingLabel(row,lang,zone)}</time>
       <span>{row.status === "interrupted" && !row.duration_ms ? "—" : duration(row.duration_ms)}</span>
       <b>{t[row.status]}</b>
-    </article><Tracks drafts={drafts.current} raw={row.transcript} profiles={profiles} refresh={setProfiles} reviewing={review===row.id} row={{...row,transcript:showNames(row.transcript,profiles)}} pt={pt} locked={!!job||review===row.id||!!active} remove={()=>{drafts.current.delete(row.id);setRows(prev=>prev.filter(r=>r.id!==row.id))}} update={patch=>setRows(current=>current.map(item=>item.id===row.id?{...item,...patch}:item))}/></div>)}
+    </article><Tracks zone={zone} drafts={drafts.current} raw={row.transcript} profiles={profiles} refresh={setProfiles} reviewing={review===row.id} row={{...row,transcript:showNames(row.transcript,profiles)}} pt={pt} locked={!!job||review===row.id||!!active} remove={()=>{drafts.current.delete(row.id);setRows(prev=>prev.filter(r=>r.id!==row.id))}} update={patch=>setRows(current=>current.map(item=>item.id===row.id?{...item,...patch}:item))}/></div>)}
   </main>;
 }
 
@@ -498,7 +503,7 @@ function tagList(value:string){
   return Array.from(unique.values());
 }
 
-function Tracks({drafts,raw,profiles,refresh,row,pt,update,locked,remove,reviewing}:{drafts:Map<string,Draft>;raw:string;profiles:Profiles;refresh:(v:Profiles)=>void;reviewing:boolean;locked:boolean;remove:()=>void;row:Session;pt:boolean;update:(patch:Partial<Session>)=>void}) {
+function Tracks({zone,drafts,raw,profiles,refresh,row,pt,update,locked,remove,reviewing}:{zone:string;drafts:Map<string,Draft>;raw:string;profiles:Profiles;refresh:(v:Profiles)=>void;reviewing:boolean;locked:boolean;remove:()=>void;row:Session;pt:boolean;update:(patch:Partial<Session>)=>void}) {
   const {id}=row;
   const players = useRef<HTMLAudioElement[]>([]);
   const [at,setAt]=useState(0);
@@ -668,7 +673,7 @@ function Tracks({drafts,raw,profiles,refresh,row,pt,update,locked,remove,reviewi
         onEnded={ended}
         src={convertFileSrc(path)}/>
     </label>)}
-    {!!paths.length&&!pending&&!locked&&<Retention key={id+"-"+row.transcript.length} id={id} pt={pt} onDeleted={()=>{pause();players.current=[];setPaths([])}}/>}
+    {!!paths.length&&!pending&&!locked&&<Retention zone={zone} key={id+"-"+row.transcript.length} id={id} pt={pt} onDeleted={()=>{pause();players.current=[];setPaths([])}}/>}
     {opened&&row.transcript&&<Metadata id={id} pt={pt} transcript={row.transcript} apply={value=>setDraft(prev=>({...prev,title:value.title,tags:value.tags.join(", ")||prev.tags}))}/>}
     {opened&&row.transcript&&!pending&&!locked&&<StageTimes id={id} pt={pt}/>}
     {opened&&<Screens onFrames={setFrames} id={id} pt={pt} at={at} jump={paths.length?t=>void play(t):undefined}/>}

@@ -402,6 +402,13 @@ async function run(){
  assert.match(doc.body.textContent,/deadline changed/);
  await click(find("button","Refresh"));
  await click(find("summary","Details and notes"));
+ const speakerFilter=find("option","All speakers").parentElement;
+ assert.deepEqual([...speakerFilter.options].map(o=>o.textContent),["All speakers","Lee · 1","Sam · 1"]);
+ speakerFilter.value="Lee";
+ speakerFilter.dispatchEvent(new w.Event("change",{bubbles:true}));await wait();
+ assert.ok(find("button","Clear (1)"));
+ await click(find("button","Clear (1)"));
+ assert.equal(speakerFilter.value,"");
  const beforeFilter=find("label","Notes").querySelector("textarea");
  await input(beforeFilter,"Unsaved review");
  const search=doc.querySelector('input[placeholder="Search meetings"]');

@@ -20,3 +20,26 @@ export function speakerIndex(rows:readonly {id:string,transcript:string}[]){
   }
   return index;
 }
+
+export function namedSpeakers(index:Map<string,Set<string>>,profiles:Record<string,string>){
+  const result=new Map<string,string>();
+  for(const id of index.keys()){
+    const profile=/^voice-[a-f0-9]{32}$/i.test(id);
+    const name=profile?(Object.hasOwn(profiles,id)?profiles[id].trim():""):id;
+    if(!name||/^(?:Voice [0-9a-f]{6}|(?:speaker|locutor)[ _-]?\d+)$/i.test(name))continue;
+    result.set(id,name);
+  }
+  const counts=new Map<string,number>();
+  for(const label of result.values())counts.set(label,(counts.get(label)??0)+1);
+  for(const [id,label] of result){
+    if((counts.get(label)??0)>1&&id!==label)result.set(id,label+" · "+id.slice(6,12));
+  }
+  return result;
+}
+
+export function meetingLabel(row:{id:string;title:string;started_ms:number},locale:string,zone:string){
+  const date=new Date(row.started_ms);
+  const when=Number.isFinite(date.getTime())&&row.started_ms>0?
+    date.toLocaleString(locale,{timeZone:zone||undefined}):row.id;
+  return [row.title.trim(),when].filter(Boolean).join(" · ");
+}
